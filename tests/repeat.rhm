@@ -1,0 +1,221 @@
+#lang rhombus
+// `~mode: #'repeat` -- SweetPea's RepeatMode.REPEAT, which it reaches through
+// a `Repeat` block.
+//
+// The three modes answer the same question differently. When a design has
+// more trials than one crossing needs:
+//
+//   #'equal    refuses, if the crossings disagree about how many that is
+//   #'weight   balances over the whole block: each combination gets its share
+//              of the trials, wherever they fall
+//   #'repeat   cuts the trials into repetitions of one crossing, each
+//              balanced on its own -- so the block is the crossing, run again
+//
+// Both #'weight and #'repeat give each combination the same count over a
+// whole number of repetitions. They differ in WHERE the combinations may sit,
+// and that is what the fixtures below pin down.
+//
+// No new block type was needed. SweetPea's `Repeat(block, constraints)`
+// re-creates a block with the mode changed and constraints added, and both of
+// those are clauses here.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+
+fun combo(t): t[0] ++ "/" ++ t[1]
+fun distinct(lst):
+  for values(acc = []) (x in lst): if acc.contains(x) | acc | List.add(acc, x)
+
+// the per-combination counts, ascending -- the shape SweetPea reports
+fun counts_of(s):
+  let keys = ["red/small", "red/large", "blue/small", "blue/large"]
+  let cs:
+    for List (k in keys):
+      for values(n = 0) (t in s): if combo(t) == k | n + 1 | n
+  List.sort(cs)
+
+// every WHOLE repetition is a complete crossing, and a trailing partial one
+// holds distinct combinations
+fun reps_ok(s, rep):
+  let n = s.length()
+  let whole:
+    for values(ok = #true) (r in 0..(n div rep)):
+      let chunk: for List (i in (r * rep)..(r * rep + rep)): combo(s[i])
+      ok && distinct(chunk).length() == rep
+  let start = (n div rep) * rep
+  let tail: for List (i in start..n): combo(s[i])
+  whole && distinct(tail).length() == tail.length()
+
+// ============================== 1. exact solution counts
+// Brute-forced over all 4^n assignments, independently of this encoding and
+// of SweetPea: for 2x2 crossed over n trials, the number of sequences where
+// every whole repetition of 4 is a complete crossing.
+//
+//      n      4    5    6     7     8     9
+//   repeat   24   96  288   576   576  2304
+//   weight   24  240 1080  2520  2520 30240
+//
+// SweetPea agrees where it can be checked directly: its RandomGen asked for
+// 100 sequences of a 5-trial Repeat block returned exactly 96, the whole set.
+experiment rep4:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~mode: #'repeat
+experiment rep5:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 5
+  ~mode: #'repeat
+experiment rep6:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 6
+  ~mode: #'repeat
+experiment wei5:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 5
+  ~mode: #'weight
+
+fun all_of(exp, cap):
+  synthesize_trials(exp, cap, ~strategy: #'iterate, ~solver: S)
+
+let g4 = all_of(rep4, 40)
+let r1 = g4.length() == 24
+report("4 trials, one repetition: 24 sequences, got " ++ to_string(g4.length()),
+       r1)
+
+let g5 = all_of(rep5, 140)
+let r2 = g5.length() == 96
+report("5 trials under #'repeat: 96 sequences, got " ++ to_string(g5.length()),
+       r2)
+
+let w5 = all_of(wei5, 300)
+let r3 = w5.length() == 240
+report("5 trials under #'weight: 240 sequences, got " ++ to_string(w5.length()),
+       r3)
+
+let g6 = all_of(rep6, 340)
+let r4 = g6.length() == 288
+report("6 trials under #'repeat: 288 sequences, got " ++ to_string(g6.length()),
+       r4)
+
+// ============================== 2. the shape, over the longer cases
+// Enumerating 2304 sequences would cost 2304 solver calls, so these assert
+// the property and the counts SweetPea reported rather than the total.
+experiment rep7:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 7
+  ~mode: #'repeat
+experiment rep9:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 9
+  ~mode: #'repeat
+
+let g7 = all_of(rep7, 40)
+let r5:
+  g7.length() == 40
+    && (for values(ok = #true) (s in g7):
+          ok && s.length() == 7 && reps_ok(s, 4) && counts_of(s) == [1, 2, 2, 2])
+report("7 trials: every whole repetition complete, counts [1,2,2,2]", r5)
+
+let g9 = all_of(rep9, 40)
+let r6:
+  g9.length() == 40
+    && (for values(ok = #true) (s in g9):
+          ok && s.length() == 9 && reps_ok(s, 4) && counts_of(s) == [2, 2, 2, 3])
+report("9 trials: every whole repetition complete, counts [2,2,2,3]", r6)
+
+// ============================== 3. what the two modes disagree about
+// Globally balanced -- two of each -- but the first four trials are not a
+// crossing. #'weight accepts it; #'repeat must not, and must say so by name.
+experiment rep8:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 8
+  ~mode: #'repeat
+experiment wei8:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 8
+  ~mode: #'weight
+
+let paired = [["red", "small"], ["red", "small"],
+              ["red", "large"], ["red", "large"],
+              ["blue", "small"], ["blue", "small"],
+              ["blue", "large"], ["blue", "large"]]
+let r7 = counts_of(paired) == [2, 2, 2, 2]
+           && check_sequence(wei8, paired) == []
+           && check_sequence(rep8, paired) == ["crossed"]
+report("a globally balanced sequence with no whole repetition: #'weight"
+         ++ " accepts, #'repeat rejects " ++ to_string(mismatches(rep8, paired)),
+       r7)
+
+// and one that is two whole repetitions is accepted by both
+let twice = [["red", "small"], ["blue", "large"],
+             ["red", "large"], ["blue", "small"],
+             ["blue", "small"], ["red", "small"],
+             ["blue", "large"], ["red", "large"]]
+let r8 = check_sequence(rep8, twice) == [] && check_sequence(wei8, twice) == []
+report("two whole repetitions are accepted by both modes", r8)
+
+// ============================== 4. the sampler proposes whole repetitions
+// `propose` lays out the crossing itself, so under #'repeat it has to shuffle
+// each repetition separately. If it shuffled the whole block, as every other
+// mode wants, the crossing would reject nearly every proposal.
+let rnd = synthesize_trials(rep8, 30, ~strategy: #'random, ~solver: S)
+let r9:
+  rnd.length() == 30
+    && (for values(ok = #true) (s in rnd):
+          ok && check_sequence(rep8, s) == [] && reps_ok(s, 4))
+report("#'random proposes 30 sequences the crossing accepts", r9)
+
+let seen: distinct(for List (s in rnd): to_string(s))
+let r10 = seen.length() >= 20
+report("and they are not all the same: " ++ to_string(seen.length())
+         ++ " distinct of 30", r10)
+
+// ============================== 5. refused with ~within
+factor session: ["s1", "s2"]
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+
+experiment both_ways:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~within: [session]
+  ~mode: #'repeat
+
+let msg = caught(fun (): geometry_of(both_ways))
+let r11 = msg && to_string(msg).contains("cannot be combined")
+report("~mode: #'repeat with ~within is refused", r11)
+when !r11
+| println("          got " ++ (if msg | to_string(msg) | "no error"))
+
+// ============================== 6. every other mode is untouched
+// `rep_len` is #false unless #'repeat asked for it, and `crossed` reads that
+// as one repetition covering the whole segment -- the behaviour every other
+// test in this suite asserts.
+let r12 = all_of(wei8, 20).length() == 20
+            && (for values(ok = #true) (s in all_of(wei8, 20)):
+                  ok && counts_of(s) == [2, 2, 2, 2])
+report("#'weight still balances over the whole block", r12)
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0
+        | "#'repeat repeats the crossing, and agrees with SweetPea and with a brute-force count"
+        | to_string(bad) ++ " FAILED")

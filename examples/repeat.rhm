@@ -1,0 +1,76 @@
+#lang rhombus
+// Running the crossing again: ~mode: #'repeat, SweetPea's RepeatMode.REPEAT.
+//
+// A design with more trials than one crossing needs has to put the extra
+// trials somewhere, and there are two reasonable answers. #'weight balances
+// over the whole block: each combination gets its share, wherever the trials
+// fall. #'repeat cuts the block into repetitions of one crossing and balances
+// each on its own, so the design is the crossing, run again.
+//
+// Over a whole number of repetitions both give every combination the same
+// count. They differ in where the combinations are allowed to sit, which is
+// what this prints.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+
+experiment weighted:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 8
+  ~mode: #'weight
+
+experiment repeated:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 8
+  ~mode: #'repeat
+
+let S = "cryptominisat5"
+fun show(label, exp, n):
+  when label != ""
+  | println(label)
+  let got = synthesize_trials(exp, n, ~strategy: #'random, ~solver: S)
+  for (s in got):
+    let cells: for List (t in s): t[0] ++ "/" ++ t[1]
+    let line:
+      for values(acc = "") (i in 0..cells.length()):
+        acc ++ (if i == 4 | "  |" | "") ++ " " ++ cells[i]
+    println("  " ++ line)
+  println("")
+
+println("8 trials over a crossing of 4. The bar marks where the second")
+println("repetition would begin.\n")
+
+show("~mode: #'weight   -- two of each over the whole block", weighted, 4)
+show("~mode: #'repeat   -- and each half a crossing of its own", repeated, 4)
+
+// Globally balanced, but no half is a crossing: the two modes part company.
+let paired = [["red", "small"], ["red", "small"],
+              ["red", "large"], ["red", "large"],
+              ["blue", "small"], ["blue", "small"],
+              ["blue", "large"], ["blue", "large"]]
+
+println("A sequence with two of every combination, in pairs:")
+println("   " ++ to_string(for List (t in paired): t[0] ++ "/" ++ t[1]))
+println("   under #'weight: " ++ to_string(check_sequence(weighted, paired)))
+println("   under #'repeat: " ++ to_string(check_sequence(repeated, paired)))
+for (m in mismatches(repeated, paired)):
+  println("      " ++ m.name ++ " at trials " ++ to_string(m.trials))
+println("")
+
+// The repetitions need not divide the trial count. The trailing partial one
+// holds distinct combinations without holding all of them -- which is what
+// SweetPea does, and it is the floor/ceiling bounds doing it again.
+experiment seven:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~min_trials: 7
+  ~mode: #'repeat
+
+println("7 trials under #'repeat: four, then a partial repetition of three.")
+show("", seven, 3)

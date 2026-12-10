@@ -255,6 +255,47 @@ Two restrictions, both SweetPea's:
 crossings. @rhombus(#'random) lays out the first and reaches the rest by
 rejection, which is correct for every configuration and costs only speed.
 
+@subsection{Running the crossing again}
+
+A design with more trials than one crossing needs has to put the extra trials
+somewhere, and there are two defensible answers.
+@rhombus(~mode: #'weight) balances over the whole block: each combination gets
+its share of the trials, wherever they fall. @rhombus(~mode: #'repeat) cuts
+the block into repetitions of one crossing and balances each on its own, so
+the design is the crossing, run again.
+
+@rhombusblock(
+  experiment plan:
+    ~design: [color, size]
+    ~cross: [color, size]
+    ~min_trials: 8
+    ~mode: #'repeat
+)
+
+Over a whole number of repetitions both modes give every combination the same
+count --- two of each, here. They differ in where the combinations may sit.
+This sequence has two of each and is accepted by @rhombus(#'weight), but no
+half of it is a crossing, so @rhombus(#'repeat) rejects it:
+
+@verbatim{
+  red/small red/small red/large red/large | blue/small blue/small ...
+}
+
+The repetitions need not divide the trial count. Seven trials over a crossing
+of four is one whole repetition and then a partial one of three, which holds
+three distinct combinations without holding all four --- the same floor and
+ceiling bounds as everywhere else, applied to a shorter stretch. Those counts
+were checked against SweetPea directly and against a brute-force enumeration
+of all @tt{4^n} assignments; @tt{tests/repeat.rhm} keeps both.
+
+This is SweetPea's @tt{RepeatMode.REPEAT}, which it reaches through a
+@tt{Repeat} block. No block type is needed here:
+@tt{Repeat(block, constraints)} re-creates a block with the mode changed and
+constraints added, and both of those are clauses. The one combination refused
+is @rhombus(~within), which divides the trials as well --- SweetPea's own
+nested block sets @tt{REPEAT} internally for exactly that reason, so a
+user-level repeat on top of it would be two answers to one question.
+
 @subsection{Counting trials}
 
 @rhombus(geometry_of) answers every question about the shape of a design before
@@ -686,8 +727,8 @@ does not have. That case used to pass silently when the sequence was too
   bash tests/run-tests.sh
 }
 
-Three groups in one go: 24 test modules, 8 designs that must @italic{fail} to
-compile, and a smoke run of all 25 examples. The examples are built with
+Three groups in one go: 25 test modules, 8 designs that must @italic{fail} to
+compile, and a smoke run of all 26 examples. The examples are built with
 @tt{raco make} first; without that they run from whatever
 @tt{examples/compiled/} holds, which after a library change is the previous
 version, and the suite then passes against code that is no longer there.

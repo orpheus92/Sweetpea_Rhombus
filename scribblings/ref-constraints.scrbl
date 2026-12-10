@@ -96,7 +96,7 @@ treats a derived factor as an ordinary one.
 
 @doc(
   class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of,
-             cross_pres, seg_len, sustain, preamble, stride)
+             cross_pres, seg_len, rep_len, sustain, preamble, stride)
 ){
 
  The shape of a design, with every level already reduced to a value.
@@ -105,6 +105,14 @@ treats a derived factor as an ordinary one.
  @rhombus(sustain) the factors held constant across a segment; and
  @rhombus(preamble) and @rhombus(stride) say, per factor, the first trial of a
  segment it has a level on and how often after that.
+
+ @rhombus(rep_len) divides the crossed part of a segment into repetitions,
+ each balanced on its own --- @rhombus(~mode: #'repeat). @rhombus(#false), the
+ usual case, is one repetition covering the whole segment. It is separate from
+ @rhombus(seg_len) because the two answer different questions:
+ @rhombus(seg_len) is where a preamble restarts, @rhombus(rep_len) is what the
+ crossing is balanced over. Under @rhombus(~within) they coincide; under
+ @rhombus(#'repeat) they do not, which is why one field could not serve.
 
  @rhombus(combos) holds the crossed combinations that can occur, each a list of
  level indices. With more than one crossing they are all concatenated into that

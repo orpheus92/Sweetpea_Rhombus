@@ -105,8 +105,8 @@ in the guide under *Running everything*.
     sweetpea.rhm      the notation: factor, experiment, derived levels
     constraints.rhm   the requirement vocabulary and the constraints
     synthesize.rhm    geometry, encoding, solving, decoding, sampling, printing
-    examples/         24 runnable designs
-    tests/            23 test modules plus 8 must-fail designs
+    examples/         26 runnable designs
+    tests/            25 test modules plus 8 must-fail designs
     scribblings/      the guide and reference, in Scribble
 
 ## License

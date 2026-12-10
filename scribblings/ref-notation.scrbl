@@ -104,12 +104,24 @@
  @tt{MultiCrossBlock}. Each is balanced over its own combinations, and the
  block is as long as the largest needs.
 
- @rhombus(~mode) is SweetPea's @tt{RepeatMode}, and bears only on several
- crossings. @rhombus(#'equal), the default, refuses crossings of different
- sizes, as @tt{MultiCrossBlock} does. @rhombus(#'weight) lets a smaller
- crossing repeat to fill the block, each of its combinations appearing at most
- the ceiling of the trial count over its size. @tt{RepeatMode.REPEAT} belongs
- to the @tt{Repeat} block and is not implemented.
+ @rhombus(~mode) is SweetPea's @tt{RepeatMode}. @rhombus(#'equal), the
+ default, refuses crossings of different sizes, as @tt{MultiCrossBlock} does.
+ @rhombus(#'weight) lets a smaller crossing repeat to fill the block, each of
+ its combinations appearing at most the ceiling of the trial count over its
+ size.
+
+ @rhombus(#'repeat) is @tt{RepeatMode.REPEAT}, which SweetPea reaches through
+ its @tt{Repeat} block. It divides the crossed trials into repetitions of one
+ crossing and balances each repetition on its own, rather than balancing over
+ the whole block: the design becomes the crossing, run again. The trial count
+ need not be a whole number of repetitions --- a trailing partial one holds
+ distinct combinations without holding all of them, by the same floor and
+ ceiling bounds. It cannot be combined with @rhombus(~within), which divides
+ the trials as well.
+
+ No block type corresponds to @tt{Repeat}. @tt{Repeat(block, constraints)}
+ re-creates a block with the mode changed and constraints added, and both of
+ those are clauses here.
 
  @rhombus(~alignment) is SweetPea's @tt{AlignmentMode}, and also bears only
  on several crossings. @rhombus(#'equal), the default, requires their

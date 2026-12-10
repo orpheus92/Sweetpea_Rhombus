@@ -100,8 +100,14 @@ class Req(atoms, lo, hi)
 // recomputes from `preamble`, because the alignment mode decides it -- under
 // #'post_preamble every crossing waits for the longest preamble, under
 // #'parallel_start each begins at its own.
+// `rep_len` divides the crossed part of a segment into repetitions, each
+// balanced on its own -- SweetPea's RepeatMode.REPEAT. #false means one
+// repetition covering the whole segment, which is every other mode. It is
+// separate from `seg_len` because the two answer different questions:
+// `seg_len` is where a preamble restarts, `rep_len` is what the crossing is
+// balanced over. Under ~within they coincide; under #'repeat they do not.
 class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of, cross_pres,
-           seg_len, sustain, preamble, stride)
+           seg_len, rep_len, sustain, preamble, stride)
 class Constraint(name, reqs)
 
 // Constraints name factors and levels directly; these resolve a name to
@@ -434,7 +440,8 @@ fun within_each(c :: Constraint) :: Constraint:
                let one_segment:
                  Geom(geom.seg_len, geom.factors, geom.counts, geom.combos,
                       geom.cross_idxs, geom.cross_of, geom.cross_pres,
-                      geom.seg_len, geom.sustain, geom.preamble, geom.stride)
+                      geom.seg_len, geom.rep_len, geom.sustain, geom.preamble,
+                      geom.stride)
                // validated against the segment, so a trial index too large
                // for one segment is refused here rather than landing in the
                // next segment
@@ -491,7 +498,6 @@ constraint crossed() ~given geom:
           if geom.cross_of[j] == x | List.add(acc, j) | acc
       // where this crossing starts, which the alignment mode decided
       let pre = geom.cross_pres[x]
-      let len = geom.seg_len - pre
       // How many trials one full crossing takes, and how many of them each
       // combination is entitled to: the product of its levels' weights. With
       // every weight 1 this is one trial per combination, as usual.
@@ -500,18 +506,34 @@ constraint crossed() ~given geom:
           w * geom.factors[idx[k]].weights[geom.combos[j][k]]
       let full:
         for values(t = 0) (j in js): t + weight_of(j)
+      // The crossed part of a segment, divided into repetitions. Without
+      // ~mode: #'repeat there is one repetition covering the whole of it, so
+      // `chunk` is its length and `spans` is a single pair -- which is what
+      // this always did. Under #'repeat the part is cut into repetitions of
+      // one crossing, and a trailing partial one keeps whatever is left.
+      let chunk: if geom.rep_len | geom.rep_len | geom.seg_len - pre
+      fun spans(s):
+        let base = s * geom.seg_len + pre
+        let stop = s * geom.seg_len + geom.seg_len
+        for List (r in 0..((stop - base + chunk - 1) div chunk)):
+          let a = base + r * chunk
+          [a, (if a + chunk < stop | a + chunk | stop)]
       let per_combo:
         let nested:
           for List (s in 0..n_seg):
-            for List (j in js):
-              let atoms:
-                for List (k in pre..geom.seg_len):
-                  Comb(s * geom.seg_len + k, j)
-              // this combination's share of the segment, rounded both ways
-              let share = len * weight_of(j)
-              let lo = share div full
-              let hi = if share mod full == 0 | lo | lo + 1
-              Req(atoms, lo, hi)
+            let per_rep:
+              for List (sp in spans(s)):
+                for List (j in js):
+                  let atoms:
+                    for List (i in sp[0]..sp[1]): Comb(i, j)
+                  // this combination's share of the repetition, rounded both
+                  // ways. A partial repetition gives 0 or 1 of each, so its
+                  // combinations are distinct without being all of them.
+                  let share = (sp[1] - sp[0]) * weight_of(j)
+                  let lo = share div full
+                  let hi = if share mod full == 0 | lo | lo + 1
+                  Req(atoms, lo, hi)
+            List.append(& per_rep)
         List.append(& nested)
       // each trial realises exactly one combination OF THIS CROSSING; with
       // several crossings a trial realises one of each
