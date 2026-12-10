@@ -1,0 +1,179 @@
+#lang rhombus
+// SweetPea's `Merge`, and the per-crossing repetition it needs.
+//
+// `Merge([b1, b2])` solves several blocks' crossings over one sequence of
+// trials. Reading its constructor: it concatenates the blocks' designs,
+// crossings, sustain counts and weights, and defaults to RepeatMode.REPEAT.
+// Run against SweetPea, a Merge of two plain blocks is INDISTINGUISHABLE from
+// a MultiCrossBlock over both crossings with mode=REPEAT -- same geometry,
+// and the same 96 sequences. So `Merge` is not a block we lack either; it is
+// `~cross` with several crossings plus `~mode: #'repeat`.
+//
+// What it did expose is that a repetition is per crossing. SweetPea balances
+// a crossing over stretches of `crossing_size * crossing_weight` trials, and
+// REPEAT is simply what leaves the weight at 1 instead of growing it to span
+// the block. So crossing four combinations against two, the first comes round
+// every four trials and the second every two -- confirmed by sampling a
+// merged block 300 times, where task was balanced in every consecutive pair
+// 300/300.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+fun distinct(lst):
+  for values(acc = []) (x in lst): if acc.contains(x) | acc | List.add(acc, x)
+// every whole stretch of `w` trials holds distinct keys, and a partial tail too
+fun chunks_distinct(s, w, key):
+  let n = s.length()
+  for values(ok = #true) (a in 0..((n + w - 1) div w)):
+    let stop = if (a * w + w) < n | a * w + w | n
+    let vals: for List (i in (a * w)..stop): key(s[i])
+    ok && distinct(vals).length() == vals.length()
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+factor task: ["go", "stop"]
+factor three: ["a", "b", "c"]
+
+fun all_of(exp, cap):
+  synthesize_trials(exp, cap, ~strategy: #'iterate, ~solver: S)
+
+// ================== 1. a crossing of four against one of two, exactly counted
+// Brute-forced over all 8^4 assignments, independently of this encoding:
+// 4 trials, color x size complete, and task distinct in each pair -> 96.
+// Balanced over the whole block instead -- two of each, anywhere -> 144.
+// That gap is the whole point: a single repetition length would give 144.
+experiment rep_42:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~mode: #'repeat
+experiment wei_42:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~mode: #'weight
+
+let g1 = geometry_of(rep_42)
+let r1 = g1.n_trials == 4 && g1.rep_lens == [4, 2]
+report("each crossing repeats at its own size: rep_lens "
+         ++ to_string(g1.rep_lens), r1)
+
+let a1 = all_of(rep_42, 140)
+let r2 = a1.length() == 96
+report("4 trials, crossings of 4 and 2 under #'repeat: 96 sequences, got "
+         ++ to_string(a1.length()), r2)
+
+let a2 = all_of(wei_42, 200)
+let r3 = a2.length() == 144
+report("the same under #'weight: 144 sequences, got "
+         ++ to_string(a2.length()), r3)
+
+let r4:
+  for values(ok = #true) (s in a1):
+    ok && chunks_distinct(s, 4, fun (t): t[0] ++ "/" ++ t[1])
+       && chunks_distinct(s, 2, fun (t): t[2])
+report("and every one of the 96 has task alternating pair by pair", r4)
+
+// ====================== 2. unequal crossings that do not divide the block
+// color x three is 6, color x size is 4, and the block is 6 trials. The
+// first crossing comes round once, the second once and then partially.
+experiment rep_64:
+  ~design: [color, three, size]
+  ~cross: [[color, three], [color, size]]
+  ~mode: #'repeat
+experiment wei_64:
+  ~design: [color, three, size]
+  ~cross: [[color, three], [color, size]]
+  ~mode: #'weight
+
+let g2 = geometry_of(rep_64)
+let r5 = g2.n_trials == 6 && g2.rep_lens == [6, 4]
+report("6 trials, rep_lens " ++ to_string(g2.rep_lens), r5)
+
+let a3 = all_of(rep_64, 50)
+let r6:
+  a3.length() == 50
+    && (for values(ok = #true) (s in a3):
+          ok && chunks_distinct(s, 6, fun (t): t[0] ++ "/" ++ t[1])
+             && chunks_distinct(s, 4, fun (t): t[0] ++ "/" ++ t[2]))
+report("50 sequences: distinct per 6 for one crossing, per 4 for the other",
+       r6)
+
+// A sequence the two modes disagree about. color x three is a complete 6.
+// (red, small) occurs twice in the first four trials and (blue, large) not at
+// all, so the second crossing's first repetition is not a crossing -- but
+// over all six trials every combination still falls inside the floor and
+// ceiling, so #'weight has no complaint.
+let skewed = [["red", "a", "small"], ["red", "b", "small"],
+              ["red", "c", "large"], ["blue", "a", "small"],
+              ["blue", "b", "large"], ["blue", "c", "large"]]
+let r7 = check_sequence(wei_64, skewed) == []
+           && check_sequence(rep_64, skewed) == ["crossed"]
+report("a sequence #'weight accepts and #'repeat rejects: "
+         ++ to_string(mismatches(rep_64, skewed)), r7)
+
+// ============================ 3. merged with a nested block
+// SweetPea's Merge([Nest(outer, inner), plain]): a crossing sustained across
+// a stretch of trials, a crossing filling that stretch, and a third crossing
+// coming round inside it. Here the sustained one is ~within, and the other
+// two are the two crossings. SweetPea reported 8 trials and, over 300
+// samples: session constant per half and the halves different 300/300,
+// color x size complete in each half 300/300, task balanced in every
+// consecutive pair 300/300.
+factor session: ["s1", "s2"]
+experiment merged:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~within: [session]
+  ~mode: #'repeat
+experiment merged_w:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~within: [session]
+  ~mode: #'weight
+
+let g3 = geometry_of(merged)
+let r8 = g3.n_trials == 8 && g3.seg_len == 4 && g3.rep_lens == [4, 2]
+report("merged with a nested block: 8 trials, segments of 4, rep_lens "
+         ++ to_string(g3.rep_lens), r8)
+
+// a trial is [color, size, task, session]: ~within factors join at the end
+let a4 = all_of(merged, 40)
+let r9:
+  a4.length() == 40
+    && (for values(ok = #true) (s in a4):
+          let halves_differ = s[0][3] != s[4][3]
+          let held:
+            for values(o = #true) (i in 0..8):
+              o && s[i][3] == s[(i div 4) * 4][3]
+          ok && halves_differ && held
+             && chunks_distinct(s, 4, fun (t): t[0] ++ "/" ++ t[1])
+             && chunks_distinct(s, 2, fun (t): t[2]))
+report("40 sequences match all three properties SweetPea showed", r9)
+
+// Each half holds two of each task, so #'weight is satisfied -- but the
+// first pair is go, go, so the task crossing's first repetition is not one.
+let paired_task = [["red", "small", "go", "s1"], ["red", "large", "go", "s1"],
+                   ["blue", "small", "stop", "s1"], ["blue", "large", "stop", "s1"],
+                   ["red", "small", "go", "s2"], ["blue", "large", "go", "s2"],
+                   ["red", "large", "stop", "s2"], ["blue", "small", "stop", "s2"]]
+let r10 = check_sequence(merged_w, paired_task) == []
+            && check_sequence(merged, paired_task) == ["crossed"]
+report("inside a segment too, #'repeat is stricter than #'weight: "
+         ++ to_string(mismatches(merged, paired_task)), r10)
+
+// ============================ 4. the sampler reaches it
+let rnd = synthesize_trials(merged, 20, ~strategy: #'random, ~solver: S)
+let r11:
+  rnd.length() == 20
+    && (for values(ok = #true) (s in rnd): ok && check_sequence(merged, s) == [])
+report("#'random reaches the merged design: 20 sequences, all sound", r11)
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0
+        | "Merge is ~cross plus ~mode: #'repeat, and a repetition is per crossing"
+        | to_string(bad) ++ " FAILED")

@@ -100,14 +100,23 @@ class Req(atoms, lo, hi)
 // recomputes from `preamble`, because the alignment mode decides it -- under
 // #'post_preamble every crossing waits for the longest preamble, under
 // #'parallel_start each begins at its own.
-// `rep_len` divides the crossed part of a segment into repetitions, each
+// `rep_lens` divides the crossed part of a segment into repetitions, each
 // balanced on its own -- SweetPea's RepeatMode.REPEAT. #false means one
-// repetition covering the whole segment, which is every other mode. It is
-// separate from `seg_len` because the two answer different questions:
-// `seg_len` is where a preamble restarts, `rep_len` is what the crossing is
-// balanced over. Under ~within they coincide; under #'repeat they do not.
+// repetition covering the whole segment, which is every other mode.
+// Otherwise it is one length per crossing, parallel to `cross_idxs`: every
+// crossing repeats at ITS OWN size, so in a design crossing four
+// combinations against two, the first is balanced over every four trials and
+// the second over every two. A single length would be wrong for exactly that
+// design, and SweetPea is per-crossing here too -- its stretch for a crossing
+// is `crossing_size * crossing_weight`, and REPEAT is what leaves the weight
+// at 1 rather than growing it to span the block.
+//
+// It is separate from `seg_len` because the two answer different questions:
+// `seg_len` is where a preamble restarts, `rep_lens` is what each crossing is
+// balanced over. They compose: a repetition never straddles a segment,
+// because a segment holds a whole number of them.
 class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of, cross_pres,
-           seg_len, rep_len, sustain, preamble, stride)
+           seg_len, rep_lens, sustain, preamble, stride)
 class Constraint(name, reqs)
 
 // Constraints name factors and levels directly; these resolve a name to
@@ -440,8 +449,8 @@ fun within_each(c :: Constraint) :: Constraint:
                let one_segment:
                  Geom(geom.seg_len, geom.factors, geom.counts, geom.combos,
                       geom.cross_idxs, geom.cross_of, geom.cross_pres,
-                      geom.seg_len, geom.rep_len, geom.sustain, geom.preamble,
-                      geom.stride)
+                      geom.seg_len, geom.rep_lens, geom.sustain,
+                      geom.preamble, geom.stride)
                // validated against the segment, so a trial index too large
                // for one segment is refused here rather than landing in the
                // next segment
@@ -510,8 +519,9 @@ constraint crossed() ~given geom:
       // ~mode: #'repeat there is one repetition covering the whole of it, so
       // `chunk` is its length and `spans` is a single pair -- which is what
       // this always did. Under #'repeat the part is cut into repetitions of
-      // one crossing, and a trailing partial one keeps whatever is left.
-      let chunk: if geom.rep_len | geom.rep_len | geom.seg_len - pre
+      // THIS crossing, which is why the length is per crossing, and a
+      // trailing partial one keeps whatever is left.
+      let chunk: if geom.rep_lens | geom.rep_lens[x] | geom.seg_len - pre
       fun spans(s):
         let base = s * geom.seg_len + pre
         let stop = s * geom.seg_len + geom.seg_len

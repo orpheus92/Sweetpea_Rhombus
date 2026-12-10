@@ -111,17 +111,19 @@
  size.
 
  @rhombus(#'repeat) is @tt{RepeatMode.REPEAT}, which SweetPea reaches through
- its @tt{Repeat} block. It divides the crossed trials into repetitions of one
- crossing and balances each repetition on its own, rather than balancing over
- the whole block: the design becomes the crossing, run again. The trial count
- need not be a whole number of repetitions --- a trailing partial one holds
- distinct combinations without holding all of them, by the same floor and
- ceiling bounds. It cannot be combined with @rhombus(~within), which divides
- the trials as well.
+ its @tt{Repeat} and @tt{Merge} blocks. Each crossing is divided into
+ repetitions of @italic{its own} size and each repetition is balanced on its
+ own, rather than balancing over the whole block: the design becomes the
+ crossing, run again. Crossing four combinations against two, the first comes
+ round every four trials and the second every two. The trial count need not be
+ a whole number of repetitions --- a trailing partial one holds distinct
+ combinations without holding all of them, by the same floor and ceiling
+ bounds. It composes with @rhombus(~within), which says where a segment ends
+ while @rhombus(#'repeat) says how often each crossing comes round inside one.
 
- No block type corresponds to @tt{Repeat}. @tt{Repeat(block, constraints)}
- re-creates a block with the mode changed and constraints added, and both of
- those are clauses here.
+ No block type corresponds to @tt{Repeat} or @tt{Merge}. Both re-create a
+ block with the mode changed, constraints added and crossings concatenated,
+ and all three of those are clauses here.
 
  @rhombus(~alignment) is SweetPea's @tt{AlignmentMode}, and also bears only
  on several crossings. @rhombus(#'equal), the default, requires their

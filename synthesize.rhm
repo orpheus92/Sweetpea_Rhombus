@@ -209,19 +209,16 @@ fun geometry_of(exp :: Experiment) :: Geom:
   | error("experiment " ++ exp.name ++ ": ~mode must be #'equal, #'weight or"
             ++ " #'repeat, not " ++ to_string(mode))
   // SweetPea's RepeatMode.REPEAT, which it reaches through a `Repeat` block
-  // wrapping one that already exists. A block is not needed here: `Repeat`
-  // re-creates its argument with the mode changed and extra constraints
-  // added, and both of those are clauses already.
+  // wrapping one that already exists, and through `Merge`, which defaults to
+  // it. Neither needs a block here: both re-create a block with the mode
+  // changed, constraints added and crossings concatenated, and all three of
+  // those are clauses already.
   //
-  // It cannot be combined with ~within, which segments the trials too. That
-  // is not a gap being deferred: SweetPea's own nested block sets REPEAT
-  // internally to stop the outer crossing's weight being re-derived, so a
-  // user-level repeat on top of it would be two answers to one question.
-  when mode == #'repeat && exp.within
-  | error("experiment " ++ exp.name ++ ": ~mode: #'repeat and ~within both"
-            ++ " divide the trials into segments, so they cannot be combined;"
-            ++ "\n  a ~within design already repeats its inner block once per"
-            ++ " segment")
+  // It composes with ~within rather than conflicting with it: ~within says
+  // where a segment ends, #'repeat says how often each crossing comes round
+  // inside one. SweetPea reaches the same design by merging a nested block
+  // with a plain one, which is where its per-crossing sustain counts come
+  // from.
   let align = if exp.alignment | exp.alignment | #'equal
   when align != #'equal && align != #'post_preamble
          && align != #'parallel_start
@@ -239,10 +236,12 @@ fun geometry_of(exp :: Experiment) :: Geom:
                 ++ "\n  its default, RepeatMode.EQUAL, refuses them")
   let crossing_size:
     for values(m = 0) (n in crossing_sizes): if n > m | n | m
-  // Under #'repeat the crossed trials are divided into repetitions of one
-  // crossing, each balanced on its own; under every other mode there is one
-  // repetition covering them all, which `crossed` reads #false as.
-  let rep_len = if mode == #'repeat | crossing_size | #false
+  // Under #'repeat each crossing is divided into repetitions of its own
+  // size, each balanced on its own; under every other mode there is one
+  // repetition covering the whole segment, which `crossed` reads #false as.
+  // `crossing_sizes` is already the number of trials one full crossing
+  // takes, weights included.
+  let rep_lens = if mode == #'repeat | crossing_sizes | #false
   // ~min_trials lengthens the segment. A segment shorter than one full
   // crossing would be impossible, so the keyword can only make it longer,
   // and inside a ~within design it applies to each segment -- which is what
@@ -337,7 +336,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
   let inner_trials = body + lead
   if !exp.within
   | Geom(inner_trials, for List (f in exp.design): plain(f), counts,
-         combos, cross_idxs, cross_of, cross_pres, inner_trials, rep_len,
+         combos, cross_idxs, cross_of, cross_pres, inner_trials, rep_lens,
          for List (fi in 0..exp.design.length()): 1,
          pre_of, stride_of)
   | // the ~within factors join the design at the end, each held constant
@@ -352,7 +351,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
       (for List (fi in 0..exp.design.length()): 1)
         ++ (for List (f in withins): inner_trials)
     Geom(inner_trials * n_seg, facs, cs, combos,
-         cross_idxs, cross_of, cross_pres, inner_trials, rep_len, sustain,
+         cross_idxs, cross_of, cross_pres, inner_trials, rep_lens, sustain,
          pre_of ++ (for List (f in withins): 0),
          stride_of ++ (for List (f in withins): 1))
 
@@ -910,7 +909,7 @@ fun propose(geom :: Geom, design :: List) :: List:
           // crossing. Shuffling the lot together, which is what every other
           // mode wants, would propose sequences the crossing then rejects --
           // and almost all of them, so the sampler would crawl.
-          if geom.rep_len
+          if geom.rep_lens
           | let nested4:
               for List (r in 0..reps): shuffle(one_crossing)
             List.append(& nested4) ++ tail

@@ -184,25 +184,27 @@ let r10 = seen.length() >= 20
 report("and they are not all the same: " ++ to_string(seen.length())
          ++ " distinct of 30", r10)
 
-// ============================== 5. refused with ~within
+// ============================== 5. it composes with ~within
+// ~within says where a segment ends; #'repeat says how often each crossing
+// comes round inside one. A segment holds a whole number of repetitions, so
+// they do not compete. SweetPea reaches the same design by merging a nested
+// block with a plain one -- tests/merge.rhm takes that further.
 factor session: ["s1", "s2"]
-fun caught(thunk):
-  try:
-    thunk()
-    #false
-    ~catch e: Exn.message(e)
-
-experiment both_ways:
+experiment nested_repeat:
   ~design: [color, size]
   ~cross: [color, size]
   ~within: [session]
   ~mode: #'repeat
 
-let msg = caught(fun (): geometry_of(both_ways))
-let r11 = msg && to_string(msg).contains("cannot be combined")
-report("~mode: #'repeat with ~within is refused", r11)
-when !r11
-| println("          got " ++ (if msg | to_string(msg) | "no error"))
+let gn = geometry_of(nested_repeat)
+let nr = all_of(nested_repeat, 10)
+let r11:
+  gn.n_trials == 8 && gn.seg_len == 4 && gn.rep_lens == [4]
+    && nr.length() == 10
+    && (for values(ok = #true) (s in nr):
+          ok && check_sequence(nested_repeat, s) == []
+             && reps_ok(for List (t in s): [t[0], t[1]], 4))
+report("~mode: #'repeat composes with ~within: 8 trials, segments of 4", r11)
 
 // ============================== 6. every other mode is untouched
 // `rep_len` is #false unless #'repeat asked for it, and `crossed` reads that

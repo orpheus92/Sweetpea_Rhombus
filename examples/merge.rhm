@@ -1,0 +1,87 @@
+#lang rhombus
+// Several crossings, each coming round at its own rate -- SweetPea's `Merge`.
+//
+// `Merge([b1, b2])` solves two blocks' crossings over one sequence. It is
+// `~cross` with several crossings plus `~mode: #'repeat`: run against
+// SweetPea, a Merge of two plain blocks gives the same geometry and the same
+// sequences as a MultiCrossBlock over both crossings with mode=REPEAT.
+//
+// The part worth seeing is that a repetition belongs to a crossing, not to
+// the block. Cross four combinations against two and the first comes round
+// every four trials while the second comes round every two.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+factor task: ["go", "stop"]
+factor session: ["s1", "s2"]
+
+let S = "cryptominisat5"
+
+// ---------------------------------------------- two crossings, two rates
+experiment two_rates:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~mode: #'repeat
+
+let g = geometry_of(two_rates)
+println("~cross: [[color, size], [task]]   ~mode: #'repeat")
+println("  " ++ to_string(g.n_trials) ++ " trials; each crossing repeats at"
+          ++ " its own size: " ++ to_string(g.rep_lens))
+println("")
+println("  colour/size covers all four; task alternates pair by pair:")
+for (s in synthesize_trials(two_rates, 3, ~strategy: #'iterate, ~solver: S)):
+  let line:
+    for values(acc = "") (i in 0..s.length()):
+      acc ++ (if i == 2 | "  |" | "") ++ " " ++ s[i][0] ++ "/" ++ s[i][1]
+              ++ "/" ++ s[i][2]
+  println("   " ++ line)
+println("")
+
+// ---------------------------------- merged with a nested block
+// SweetPea reaches this by merging a nested block with a plain one: a factor
+// held across a stretch of trials, a crossing filling that stretch, and a
+// third crossing coming round inside it. Here the held factor is ~within.
+experiment merged:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~within: [session]
+  ~mode: #'repeat
+
+let gm = geometry_of(merged)
+println("the same, with ~within: [session]")
+println("  " ++ to_string(gm.n_trials) ++ " trials in segments of "
+          ++ to_string(gm.seg_len) ++ ", rep_lens " ++ to_string(gm.rep_lens))
+println("")
+println("  session is held for a segment, colour/size fills it, task")
+println("  alternates inside it:")
+for (s in synthesize_trials(merged, 2, ~strategy: #'random, ~solver: S)):
+  for (i in 0..s.length()):
+    when i == 4
+    | println("      ----")
+    println("      " ++ s[i][3] ++ "   " ++ s[i][0] ++ "/" ++ s[i][1]
+              ++ "   " ++ s[i][2])
+  println("")
+
+// ------------------------------------------ what the modes disagree about
+// Two of each task in every segment, so #'weight is content; but the first
+// two trials are both "go", so the task crossing's first repetition is not a
+// crossing.
+experiment merged_w:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [task]]
+  ~within: [session]
+  ~mode: #'weight
+
+let paired = [["red", "small", "go", "s1"], ["red", "large", "go", "s1"],
+              ["blue", "small", "stop", "s1"], ["blue", "large", "stop", "s1"],
+              ["red", "small", "go", "s2"], ["blue", "large", "go", "s2"],
+              ["red", "large", "stop", "s2"], ["blue", "small", "stop", "s2"]]
+println("a sequence with go go stop stop in each segment:")
+println("  under #'weight: " ++ to_string(check_sequence(merged_w, paired)))
+println("  under #'repeat: " ++ to_string(check_sequence(merged, paired)))
+for (m in mismatches(merged, paired)):
+  println("     " ++ m.name ++ " at trials " ++ to_string(m.trials))

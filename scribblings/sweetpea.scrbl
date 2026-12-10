@@ -288,13 +288,40 @@ ceiling bounds as everywhere else, applied to a shorter stretch. Those counts
 were checked against SweetPea directly and against a brute-force enumeration
 of all @tt{4^n} assignments; @tt{tests/repeat.rhm} keeps both.
 
-This is SweetPea's @tt{RepeatMode.REPEAT}, which it reaches through a
-@tt{Repeat} block. No block type is needed here:
-@tt{Repeat(block, constraints)} re-creates a block with the mode changed and
-constraints added, and both of those are clauses. The one combination refused
-is @rhombus(~within), which divides the trials as well --- SweetPea's own
-nested block sets @tt{REPEAT} internally for exactly that reason, so a
-user-level repeat on top of it would be two answers to one question.
+A repetition belongs to a @italic{crossing}, not to the block. Crossing four
+combinations against two, the first comes round every four trials and the
+second every two:
+
+@rhombusblock(
+  experiment plan:
+    ~design: [color, size, task]
+    ~cross: [[color, size], [task]]
+    ~mode: #'repeat
+)
+
+Four trials, @rhombus(color) against @rhombus(size) covering all four
+combinations, and @rhombus(task) alternating pair by pair. There are 96 such
+sequences; balancing @rhombus(task) over the whole block instead gives 144, so
+this is not a distinction without a difference. Both numbers were brute-forced
+over all @tt{8^4} assignments and are asserted in @tt{tests/merge.rhm}.
+
+SweetPea says the same thing in other words: it balances a crossing over
+stretches of @tt{crossing_size * crossing_weight} trials, and @tt{REPEAT} is
+what leaves the weight at 1 rather than growing it to span the block. That one
+sentence covers all three modes.
+
+@rhombus(#'repeat) also composes with @rhombus(~within): the segment says
+where a stretch of trials ends, the repetitions say how often each crossing
+comes round inside it, and a segment holds a whole number of them. That
+combination is how SweetPea's @tt{Merge} of a nested block with a plain one is
+written here.
+
+Neither @tt{Repeat} nor @tt{Merge} needs a block type of its own. Both
+re-create a block with the mode changed, constraints added and crossings
+concatenated, and all three of those are clauses. Run against SweetPea, a
+@tt{Merge} of two plain blocks is indistinguishable from a
+@tt{MultiCrossBlock} over both crossings with @tt{mode=REPEAT} --- the same
+geometry and the same sequences.
 
 @subsection{Counting trials}
 
@@ -727,8 +754,8 @@ does not have. That case used to pass silently when the sequence was too
   bash tests/run-tests.sh
 }
 
-Three groups in one go: 25 test modules, 8 designs that must @italic{fail} to
-compile, and a smoke run of all 26 examples. The examples are built with
+Three groups in one go: 26 test modules, 8 designs that must @italic{fail} to
+compile, and a smoke run of all 27 examples. The examples are built with
 @tt{raco make} first; without that they run from whatever
 @tt{examples/compiled/} holds, which after a library change is the previous
 version, and the suite then passes against code that is no longer there.
