@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: unrecognized clause
 // A clause the experiment form does not know. Writing ~min_trial for
 // ~min_trials, or any other slip, must not be silently ignored -- it must
 // fail to compile.

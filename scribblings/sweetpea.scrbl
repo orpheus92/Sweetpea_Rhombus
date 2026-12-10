@@ -641,14 +641,64 @@ how often each combination of the factors you name occurs, with its share ---
 SweetPea's @tt{tabulate_experiments}. @rhombus(tabulation) returns the same
 counts as data.
 
+@section{Checking a sequence}
+
+A sequence need not have come from here to be judged here.
+@rhombus(check_sequence) names the constraints a sequence breaks, and
+@rhombus(mismatches) also says where:
+
+@rhombusblock(
+  check_sequence(plan, seq)   // ["derivation(congruency)"]
+  for (m in mismatches(plan, seq)):
+    println(m.name ++ " at " ++ to_string(m.trials))
+)
+
+Pass @rhombus(~constraints) to judge a sequence against a rule the design does
+not carry, which is how to ask whether a sequence @italic{would} have been
+acceptable under it.
+
+A constraint is named by the call that made it --- @tt{no_repeats(color)},
+@tt{pin(1, color, "blue")}, @tt{within_each(no_repeats(color))} --- so a report
+names what was written rather than a class, and two uses of one constraint are
+told apart. Nothing has to be declared to get this: the @rhombus(constraint)
+form builds the name from its arguments, for a constraint written outside this
+library as much as one inside it.
+
+Nothing in a constraint has to be taught how to explain itself. A constraint is
+a list of requirements, a requirement is atoms with bounds, and an atom carries
+a trial number --- so the trials worth looking at are the ones a failing
+requirement names, for a hand-written rule and for a derived factor alike. The
+crossing and every derivation are constraints too, which is why
+@rhombus(check_sequence) judges them in the same breath: SweetPea's
+@tt{sample_mismatch_experiment} returns factors, constraints and crossings as
+three separate keys, and the single declaration is what collapses them into
+one.
+
+A sequence of the wrong length is a different kind of thing --- the wrong
+input, not an unsatisfied constraint --- and is an error rather than a report,
+on the same line @rhombus(reqs_of) draws for an atom naming a trial the design
+does not have. That case used to pass silently when the sequence was too
+@italic{long}, because no requirement mentions a trial past the last one.
+
 @section{Running everything}
 
 @verbatim{
   bash tests/run-tests.sh
 }
 
-Three groups in one go: 18 test modules, 8 designs that must @italic{fail} to
-compile, and a smoke run of all 20 examples.
+Three groups in one go: 24 test modules, 8 designs that must @italic{fail} to
+compile, and a smoke run of all 25 examples. The examples are built with
+@tt{raco make} first; without that they run from whatever
+@tt{examples/compiled/} holds, which after a library change is the previous
+version, and the suite then passes against code that is no longer there.
+
+Each design that must fail names the message it is about on a
+@tt{// EXPECT: } line, and has to be rejected for @italic{that} reason.
+Failing to compile is not enough on its own: a library that does not compile
+makes all eight fail, and without the expected message they would all report
+success while testing nothing. That is not hypothetical either --- a parse
+error in @tt{synthesize.rhm} once had @tt{bad-level.rhm} "pass" with a
+complaint about @tt{synthesize.rhm}.
 
 Every test that matters compares against a hand count or a brute-force
 enumeration rather than against the other consumer, because a requirement that

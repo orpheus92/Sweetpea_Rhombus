@@ -10,7 +10,7 @@
 @// reported as having no for-label binding. Every library in the Rhombus
 @// distribution that documents a macro opens `rhombus` this way.
 @//
-@// None of this library's 48 exported names collides with one of `rhombus`'s
+@// None of this library's exported names collides with one of `rhombus`'s
 @// own, so all three modules can be opened here. (`at_most` and `at_least` are
 @// the near miss: Rhombus has `Real.at_most` and `Real.at_least`, which are
 @// namespaced and so do not clash with the bare names exported here.)

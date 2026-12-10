@@ -10,7 +10,7 @@
 @// reported as having no for-label binding. Every library in the Rhombus
 @// distribution that documents a macro opens `rhombus` this way.
 @//
-@// None of this library's 48 exported names collides with one of `rhombus`'s
+@// None of this library's exported names collides with one of `rhombus`'s
 @// own, so all three modules can be opened here. (`at_most` and `at_least` are
 @// the near miss: Rhombus has `Real.at_most` and `Real.at_least`, which are
 @// namespaced and so do not clash with the bare names exported here.)
@@ -52,6 +52,9 @@
 @doc(
   fun check_sequence(exp :: Experiment, seq :: List,
                      ~constraints: extra :: List = []) :: List
+  fun mismatches(exp :: Experiment, seq :: List,
+                 ~constraints: extra :: List = []) :: List
+  class Mismatch(name, trials)
   fun checker_for(geom :: Geom, seq :: List)
 ){
 
@@ -59,6 +62,29 @@
  violates, and the empty list if it violates none. It reads the same
  requirements the encoder reads, so it judges every column of a design however
  deep.
+
+ @rhombus(mismatches) is the same walk reporting more: a @rhombus(Mismatch) per
+ violated constraint, carrying the name and the trials its failing requirements
+ are about, sorted and without repeats. One entry per constraint, and a
+ constraint's name is the call that made it, so two uses of one constraint are
+ told apart by name as well as by trial.
+ @rhombus(check_sequence) is this with the trials dropped, and both ask one
+ question of each constraint, so neither can judge a sequence the other would
+ not. Together they are SweetPea's
+ @tt{sample_mismatch_experiment}, which separates factors, constraints and
+ crossings into three keys; here those are all constraints, so one list covers
+ the three, and the trials are something SweetPea does not report.
+
+ Where a constraint uses a @rhombus(Choice) family the failure is reported
+ under the option that fails fewest --- the most charitable reading of a
+ sequence, which is the same rule that decides whether it holds at all.
+
+ Both take @rhombus(seq) to have exactly as many trials as the design, and
+ raise an error if not: a sequence of the wrong length is the wrong input
+ rather than an unsatisfied constraint, and the failure was otherwise silent,
+ since no requirement names a trial past the last one. A @italic{row} may be
+ longer than the design, and often is --- continuous factors are appended as
+ extra columns, and the design's columns are the ones read.
 
  @rhombus(checker_for) returns the @rhombus(is_set) predicate for a sequence
  that @rhombus(holds_in) wants, which lets a caller check one requirement on
@@ -112,7 +138,9 @@
  @rhombus(derivation) ties a derived factor's level in each trial it is scored
  on to its parents' levels across the trials its window covers, handling
  @tt{else} levels and skipping trials where @rhombus(has_level) is false. It is
- applied automatically for every derived factor in a design.
+ applied automatically for every derived factor in a design. Like every
+ constraint it is named by its call, @tt{derivation(congruency)}, which is also
+ what SweetPea reports a factor mismatch as --- the factor, not the rule.
 
  @rhombus(cover_all_combinations) requires every @italic{realizable}
  combination of @rhombus(fs) to appear in some trial. A combination

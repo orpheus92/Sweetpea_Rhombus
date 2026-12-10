@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: ~weight must be a positive integer, not 0
 // A weight of zero is not "this level never appears" -- that is exclude, or
 // leaving the level out. It must not compile.
 import: "../sweetpea.rhm" open

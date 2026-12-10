@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: the level red is listed twice
 // A level listed twice. The crossing counts levels, so a duplicate silently
 // changes how many trials a design has; `factor` refuses it at compile time.
 import: "../sweetpea.rhm" open

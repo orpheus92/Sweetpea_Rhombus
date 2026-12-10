@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: `colour` appears in ~cross but not in ~design
 // EXPECTED TO FAIL AT COMPILE TIME:
 //   experiment plan: `colour` appears in ~cross but not in ~design
 // Note the error comes from a function that is never called.

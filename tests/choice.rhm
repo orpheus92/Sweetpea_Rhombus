@@ -68,7 +68,7 @@ report("the checker accepts what the solver produced", checked)
 
 // and rejects a mixed sequence, which no option of the family can explain
 let mixed = [["red", "small"], ["blue", "large"], ["red", "small"]]
-let r4 = check_sequence(plan, mixed) == ["all_one_level"]
+let r4 = check_sequence(plan, mixed) == ["all_one_level(color)"]
 report("a mixed sequence is rejected, naming the constraint: "
          ++ to_string(check_sequence(plan, mixed)), r4)
 
@@ -94,7 +94,7 @@ report("hand count: 6 size orderings x 2 colours = 12, got "
 // ============================ 5. the rest of the suite is untouched
 // A constraint using no family must take the direct path, not the search.
 let plain = check_sequence(plan, got[0], ~constraints: [no_repeats(size)])
-let r6 = plain == [] || plain == ["no_repeats"]
+let r6 = plain == [] || plain == ["no_repeats(size)"]
 report("a constraint with no family still checks directly", r6)
 
 // ============================ 6. a constraint DECLARED in the experiment
@@ -118,7 +118,7 @@ let d_alt:
 let d_bad = [["red", "small"], ["blue", "small"],
              ["red", "large"], ["blue", "large"]]
 let r7 = d_got.length() > 0 && d_alt
-           && check_sequence(declared, d_bad) == ["no_repeats"]
+           && check_sequence(declared, d_bad) == ["no_repeats(size)"]
 report("a constraint declared in ~constraints binds both the solver and the"
          ++ " checker", r7)
 when !r7

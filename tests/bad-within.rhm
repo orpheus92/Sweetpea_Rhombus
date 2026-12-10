@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: `group` is a ~within factor, so it must not also be in ~design
 // A ~within factor must not also be in ~design: it joins the design on its
 // own terms, held constant across each segment. Listing it twice would give
 // it two places in a trial. With a list of ~within factors, every one of

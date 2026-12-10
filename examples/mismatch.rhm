@@ -1,0 +1,73 @@
+#lang rhombus
+// Checking a sequence you did not generate, and finding out where it went
+// wrong -- SweetPea's `sample_mismatch_experiment`.
+//
+// `check_sequence` answers whether a sequence is sound and names what it
+// breaks. `mismatches` answers the same question and also says which trials to
+// look at. Nothing in a constraint has to be taught how to explain itself: a
+// requirement is atoms with bounds, and the atoms carry trial numbers, so the
+// trials worth looking at are the ones a failing requirement names.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color: ["red", "blue"]
+factor word: ["red", "blue"]
+// a derived factor: its level in a trial is a function of its parents'
+// levels in that trial, so a wrong label is a constraint violation
+factor congruency(color, word):
+  [derived con(a_color, a_word): a_color == a_word,
+   derived inc(a_color, a_word): a_color != a_word]
+
+experiment stroop:
+  ~design: [color, word, congruency]
+  ~cross: [color, word]
+
+fun show(label, seq, cons):
+  println(label)
+  let ms = mismatches(stroop, seq, ~constraints: cons)
+  if ms == []
+  | println("  sound")
+  | for (m in ms):
+      println("  " ++ m.name ++ "  at trial(s) " ++ to_string(m.trials))
+  println("")
+
+// Four trials, one per colour-word combination, with congruency filled in.
+fun stroop_trials(rows):
+  for List (r in rows): [r[0], r[1], (if r[0] == r[1] | "con" | "inc")]
+
+let sound = stroop_trials([["red", "red"], ["red", "blue"],
+                           ["blue", "red"], ["blue", "blue"]])
+
+println("A sequence is checked against the design it claims to satisfy.\n")
+
+show("the full crossing, congruency computed correctly:", sound, [])
+
+// A derived factor is a constraint too, so a wrong label is reported the same
+// way as a broken rule -- and the trial is named.
+let mislabelled:
+  for List (i in 0..4):
+    let t = sound[i]
+    if i == 2 | [t[0], t[1], "con"] | t
+show("trial 2 labelled \"con\" when colour and word differ:", mislabelled, [])
+
+// The crossing is a constraint as well: here (blue, blue) is missing and
+// (red, red) occurs twice.
+let unbalanced = stroop_trials([["red", "red"], ["red", "blue"],
+                                ["blue", "red"], ["red", "red"]])
+show("(red, red) twice and (blue, blue) never:", unbalanced, [])
+
+// A rule the design does not carry can be checked against it anyway, which is
+// how you ask "would this sequence have been acceptable under that rule?"
+show("sound, but asked to hold no colour twice running:",
+     sound, [no_repeats(color)])
+
+println("`check_sequence` is the same walk, reporting names only:")
+println("  " ++ to_string(check_sequence(stroop, mislabelled)))
+println("")
+println("A sequence of the wrong length is not an unsatisfied constraint but")
+println("the wrong input, so it is an error rather than a report:")
+try:
+  check_sequence(stroop, [["red", "red", "con"]])
+  ~catch e: println("  " ++ Exn.message(e))

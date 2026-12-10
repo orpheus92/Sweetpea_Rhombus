@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: repetition is parameterized over 1 factor(s) at width 2
 // A width-2 predicate must take two values per parent factor: the previous
 // trial's and this one's. Taking one is the mistake you would make writing a
 // Transition as if it were a WithinTrial, and it must not compile.

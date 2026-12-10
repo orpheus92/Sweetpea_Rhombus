@@ -10,7 +10,7 @@
 @// reported as having no for-label binding. Every library in the Rhombus
 @// distribution that documents a macro opens `rhombus` this way.
 @//
-@// None of this library's 48 exported names collides with one of `rhombus`'s
+@// None of this library's exported names collides with one of `rhombus`'s
 @// own, so all three modules can be opened here. (`at_most` and `at_least` are
 @// the near miss: Rhombus has `Real.at_most` and `Real.at_least`, which are
 @// namespaced and so do not clash with the bare names exported here.)
@@ -55,6 +55,18 @@ treats a derived factor as an ordinary one.
  @rhombus(All) is the conjunction of several atoms usable @italic{as one atom}:
  Tseitin-encoded in both directions by the encoder, evaluated directly by the
  checker.
+
+}
+
+@doc(
+  fun trials_of(reqs :: List) :: List
+){
+
+ The trials a list of requirements is about, in order and without repeats,
+ reading inside @rhombus(Not) and @rhombus(All). This is what lets a failure be
+ located: a requirement is atoms with bounds and the atoms carry trial numbers,
+ so no constraint has to be taught how to explain itself. A @rhombus(Choice)
+ atom contributes nothing, being about the solver rather than the sequence.
 
 }
 
@@ -125,7 +137,20 @@ treats a derived factor as an ordinary one.
 
  Declares a constraint. @rhombus(body) is evaluated with @rhombus(g) bound to
  the geometry and must produce a list of @rhombus(Req). Expands to a function
- returning a @rhombus(Constraint) whose name is the declared one.
+ returning a @rhombus(Constraint).
+
+ The constraint's name is built from the call that made it, so
+ @rhombus(no_repeats(color)) is named @tt{no_repeats(color)} and
+ @rhombus(pin(1, color, "blue")) is named @tt{pin(1, color, "blue")}: a factor
+ reads as its name, a level in quotes, a constraint by its own name so a
+ wrapper reads as the nesting it is, and a constraint with no arguments keeps
+ its bare name. A constraint declared outside this library is named as
+ precisely as one inside it without doing anything.
+
+ SweetPea names a constraint by its class and appends @tt{k} and @tt{level}
+ where it has them --- @tt{AtMostKInARow, 2} --- which tells two constraints of
+ one class apart only when they differ in those. Naming the whole call tells
+ all of them apart, and is what @rhombus(mismatches) reports.
 
 }
 

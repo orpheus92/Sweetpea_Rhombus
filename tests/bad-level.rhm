@@ -1,4 +1,5 @@
 #lang rhombus
+// EXPECT: pink: identifier not provided by color
 // A misspelled LEVEL, in a constraint that is never reached. Like
 // tests/bad-name.rhm for factors, this must fail to COMPILE.
 //

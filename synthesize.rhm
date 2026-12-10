@@ -17,6 +17,8 @@ export:
   derivation
   cover_all_combinations
   check_sequence
+  mismatches
+  Mismatch
   count_sequences
   geometry_of
   numbering      // exposed so examples can show the encoding
@@ -664,34 +666,99 @@ fun with_choices(is_set, fams :: List, pick :: List):
         pick[k] == index
     | ~else: is_set(a)
 
-fun reqs_hold(rs :: List, is_set) :: Boolean:
-  for values(o = #true) (r in rs): o && holds_in(r, is_set)
+// `~first` stops after the first failing requirement. It changes how much
+// evidence is collected, never whether there is any: the result is empty for
+// exactly the same sequences either way. `check_sequence` runs inside the
+// rejection sampler, where most candidates fail and the rest of the
+// requirements need not be read to know it.
+fun failing_reqs(rs :: List, is_set, ~first: first = #false) :: List:
+  for values(acc = []) (r in rs):
+    if first && acc != []
+    | acc
+    | (if holds_in(r, is_set) | acc | List.add(acc, r))
 
-// A constraint holds of a sequence when its requirements do. Where it uses
+// The requirements a constraint fails on, [] when it holds. Where it uses
 // choice families the solver picked them, so the checker tries every
-// combination and accepts if one works -- bounded, because each family
-// declares its size. This is the one place the two consumers do different
-// work for the same declaration, and it is why Choice is the only atom a
-// finished sequence does not settle.
-fun constraint_holds(rs :: List, is_set) :: Boolean:
+// combination -- bounded, because each family declares its size -- and keeps
+// the one that fails fewest. That is the same "some assignment works" rule
+// read the other way round: a constraint that holds reports nothing, and one
+// that does not reports its most charitable reading rather than an arbitrary
+// one. This is the one place the two consumers do different work for the same
+// declaration, and it is why `Choice` is the only atom a finished sequence
+// does not settle.
+fun constraint_faults(rs :: List, is_set, ~first: first = #false) :: List:
   let fams = choice_families(rs)
   if fams == []
-  | reqs_hold(rs, is_set)
+  | failing_reqs(rs, is_set, ~first: first)
   | let sizes: for List (p in fams): p[1]
-    for values(found = #false) (pick in combinations(sizes)):
-      if found | found | reqs_hold(rs, with_choices(is_set, fams, pick))
+    for values(best = #false) (pick in combinations(sizes)):
+      if best && best == []
+      | best                       // already satisfied; nothing left to beat
+      | let f = failing_reqs(rs, with_choices(is_set, fams, pick),
+                             ~first: first)
+        if best && best.length() <= f.length() | best | f
+
+// `holds` is `faults == []`, not a second traversal: the same reason a
+// constraint has one `reqs_of` and not one encoder plus one checker.
+fun constraint_holds(rs :: List, is_set) :: Boolean:
+  constraint_faults(rs, is_set, ~first: #true) == []
+
+// A sequence of the wrong length is not a constraint that failed, it is the
+// wrong input, so it is an error rather than a report -- the same line
+// `reqs_of` draws when an atom names a trial the design does not have. It
+// matters because the failure was silent: no requirement mentions a trial
+// past the last one, so a sequence LONGER than the design used to be accepted
+// without anything reading the extra trials.
+//
+// A row may be longer than the design, and often is: continuous factors are
+// appended as extra columns, and the checker reads the design's columns and
+// ignores the rest.
+fun check_shape(geom :: Geom, seq :: List, who :: String):
+  when seq.length() != geom.n_trials
+  | error(who ++ ": the sequence has " ++ to_string(seq.length())
+            ++ " trials, but this design has "
+            ++ to_string(geom.n_trials) ++ " trials")
+  let n_f = geom.factors.length()
+  for (i in 0..seq.length()):
+    when seq[i].length() < n_f
+    | error(who ++ ": trial " ++ to_string(i) ++ " carries "
+              ++ to_string(seq[i].length()) ++ " values, but this design has "
+              ++ to_string(n_f) ++ " factors")
+
+// One violated constraint, and the trials its failing requirements are about.
+class Mismatch(name, trials)
+
+// SweetPea's `sample_mismatch_experiment`. It reports which factors, which
+// constraints and which crossings a sequence fails; here all three are
+// constraints -- a derivation, a crossing and a hand-written rule are the same
+// kind of thing -- so one list covers its three categories, and each entry
+// also carries the trials to look at, which SweetPea does not report.
+fun mismatches(exp :: Experiment, seq :: List,
+               ~constraints: extra :: List = []) :: List:
+  let geom = geometry_of(exp)
+  check_shape(geom, seq, "mismatches")
+  let is_set = checker_for(geom, seq)
+  let cs = constraints_of(geom, exp, extra)
+  for values(acc = []) (c in cs):
+    let rs = reqs_of(c, geom)
+    let bad = constraint_faults(rs, is_set)
+    if bad == []
+    | acc
+    | List.add(acc, Mismatch(c.name, trials_of(bad)))
 
 // Returns the names of the constraints the sequence violates ([] if sound).
+// Same walk as `mismatches`, asking only whether each constraint holds rather
+// than which requirements failed, so the two cannot come to different
+// conclusions about what counts as a violation.
 fun check_sequence(exp :: Experiment, seq :: List,
                    ~constraints: extra :: List = []) :: List:
   let geom = geometry_of(exp)
+  check_shape(geom, seq, "check_sequence")
   let is_set = checker_for(geom, seq)
   let cs = constraints_of(geom, exp, extra)
-  let bad:
-    for values(acc = []) (c in cs):
-      let rs = reqs_of(c, geom)
-      if constraint_holds(rs, is_set) | acc | List.add(acc, c.name)
-  bad
+  for values(acc = []) (c in cs):
+    let rs = reqs_of(c, geom)
+    if constraint_holds(rs, is_set) | acc | List.add(acc, c.name)
 
 // -------------------------------------------------------------- strategies
 fun gather(geom, var_of, n_vars, reqs, n, blocking, acc, solver, tmp):

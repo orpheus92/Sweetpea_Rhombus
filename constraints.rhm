@@ -25,6 +25,7 @@ export:
   All
   Choice
   choice_families
+  trials_of
   Req
   Geom
   has_level
@@ -147,13 +148,42 @@ fun exactly(n, atoms):  Req(atoms, n, n)
 fun at_most(n, atoms):  Req(atoms, 0, n)
 fun at_least(n, atoms): Req(atoms, n, atoms.length())
 
+// How an argument reads inside a constraint's name. A factor by its name
+// rather than its whole structure, a level in quotes so it is visibly a
+// string, a constraint by its own name so `within_each` nests, and a list
+// recursively.
+fun label_of(v) :: String:
+  cond
+  | v is_a String: "\"" ++ v ++ "\""
+  | v is_a Factor: v.name
+  | v is_a Constraint: v.name
+  | v is_a List:
+      let parts: for List (x in v): label_of(x)
+      "[" ++ String.join(parts, ", ") ++ "]"
+  | ~else: to_string(v)
+
+// A constraint's name, read back as the call that made it. SweetPea reports a
+// constraint by its class name with `k` and `level` appended when it has them
+// -- "AtMostKInARow, 2" -- which distinguishes two constraints of one class
+// only when they differ in those. Naming the whole call distinguishes all of
+// them, and reads the way it was written.
+fun call_label(name :: String, args :: List) :: String:
+  if args == []
+  | name
+  | let parts: for List (a in args): label_of(a)
+    name ++ "(" ++ String.join(parts, ", ") ++ ")"
+
 // `constraint name(args) ~given g: body`
 // The body builds a list of Reqs. `g` names the design geometry; you choose
-// the name, so there is no hygiene surprise.
+// the name, so there is no hygiene surprise. The constraint's reported name is
+// built from the arguments it was called with, so a constraint written outside
+// this library is named as precisely as one inside it without doing anything.
+// `call_label` is resolved here, at the macro's definition, so it needs no
+// export.
 defn.macro 'constraint $name($arg, ...) ~given $g: $body':
   let s = to_string(Syntax.unwrap(name))
   'def $name = fun ($arg, ...):
-                 Constraint($s, fun ($g): $body)'
+                 Constraint(call_label($s, [$arg, ...]), fun ($g): $body)'
 
 // ------------------------------------------------ the two shared consumers
 fun lit_var(a, var_of):
@@ -187,6 +217,27 @@ fun choice_families(reqs :: List) :: List:
           for values(b = #false) (p in acc): b || p[0] == tag
         if seen | acc | List.add(acc, [tag, size])
     | ~else: acc
+
+// The trials a list of requirements is about, in order and without repeats.
+// Used to say WHERE a sequence went wrong: a requirement that fails is about
+// some set of trials, and those are the ones worth looking at. A `Choice`
+// atom contributes none -- it is not about the sequence at all.
+fun trials_of(reqs :: List) :: List:
+  let nested:
+    for List (r in reqs):
+      let per: for List (a in r.atoms): flat_atoms(a)
+      List.append(& per)
+  let all_atoms = List.append(& nested)
+  let raw:
+    for values(acc = []) (a in all_atoms):
+      match a
+      | Lev(t, fi, li): List.add(acc, t)
+      | Comb(t, j): List.add(acc, t)
+      | ~else: acc
+  for values(acc = []) (t in List.sort(raw)):
+    if acc.length() > 0 && acc[acc.length() - 1] == t
+    | acc
+    | List.add(acc, t)
 
 fun lit_true(a, is_set):
   match a
@@ -369,7 +420,7 @@ fun shift_req(r :: Req, d :: Int) :: Req:
   Req(moved, r.lo, r.hi)
 
 fun within_each(c :: Constraint) :: Constraint:
-  Constraint("within_each(" ++ c.name ++ ")",
+  Constraint(call_label("within_each", [c]),
              fun (geom):
                let one_segment:
                  Geom(geom.seg_len, geom.factors, geom.counts, geom.combos,

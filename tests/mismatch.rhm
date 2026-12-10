@@ -1,0 +1,176 @@
+#lang rhombus
+// `mismatches`: which constraints a sequence fails, and where.
+//
+// SweetPea's `sample_mismatch_experiment` answers the first half. It returns a
+// dict with three keys -- factors, constraints, crossings -- each holding the
+// NAMES of what failed. Here those three are not different kinds of thing: a
+// derivation, a crossing and a hand-written rule are all constraints, so one
+// list covers all three. What this adds is the second half: each entry also
+// carries the trials its failing requirements are about, which SweetPea does
+// not report at all.
+//
+// It comes for free from the single declaration. A constraint is a list of
+// requirements and a requirement is atoms with bounds, so the trials a failure
+// is about are just the trials its atoms name -- no constraint has to be
+// taught how to explain itself.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+fun names(ms): for List (m in ms): m.name
+fun trials_for(ms, which):
+  for values(found = #false) (m in ms):
+    if found | found | (if m.name == which | m.trials | #false)
+
+factor color: ["red", "blue"]
+factor word: ["red", "blue"]
+
+experiment plan:
+  ~design: [color, word]
+  ~cross: [color, word]
+
+// a full crossing, in order: every combination once
+let sound = [["red", "red"], ["red", "blue"],
+             ["blue", "red"], ["blue", "blue"]]
+
+// ============================================ 1. a sound sequence says nothing
+let r1 = mismatches(plan, sound) == [] && check_sequence(plan, sound) == []
+report("a sound sequence has no mismatches", r1)
+
+// ===================================================== 2. one trial, named
+// colour is "red" on trial 1, so pinning "blue" there fails -- and the only
+// requirement `pin` makes is about that one trial.
+let pin_1 = "pin(1, color, \"blue\")"
+let m2 = mismatches(plan, sound, ~constraints: [pin(1, color, "blue")])
+let r2 = names(m2) == [pin_1] && trials_for(m2, pin_1) == [1]
+report("pin(1, ...) failing reports exactly trial 1: "
+         ++ to_string(names(m2)) ++ " " ++ to_string(trials_for(m2, pin_1)),
+       r2)
+
+// ================================================ 3. a pair of trials, named
+// colours red, blue, blue, red: the only adjacent repeat is trials 1 and 2,
+// and all four combinations still occur, so nothing else fails.
+let one_repeat = [["red", "red"], ["blue", "red"],
+                  ["blue", "blue"], ["red", "blue"]]
+let no_rep = "no_repeats(color)"
+let m3 = mismatches(plan, one_repeat, ~constraints: [no_repeats(color)])
+let r3 = names(m3) == [no_rep] && trials_for(m3, no_rep) == [1, 2]
+report("no_repeats failing on one pair reports trials 1 and 2: "
+         ++ to_string(trials_for(m3, no_rep)), r3)
+
+// ============================== 4. a constraint is named by the call it was
+// A constraint's name is built from its arguments, so two pins are told apart
+// by name and not only by trial -- and the name reads as what was written.
+// SweetPea appends only `k` and `level`, which would leave these two
+// indistinguishable.
+let m4 = mismatches(plan, sound,
+                    ~constraints: [pin(3, color, "red"), pin(0, word, "blue")])
+let r4:
+  let ts: for List (m in m4): m.trials
+  names(m4) == ["pin(3, color, \"red\")", "pin(0, word, \"blue\")"]
+    && ts == [[3], [0]]
+report("each constraint is named by its call: " ++ to_string(names(m4)), r4)
+
+// A constraint taken as an argument is named by its own name, so a wrapped
+// constraint reads as the nesting it is. A constraint with no arguments keeps
+// its bare name -- `crossed`, below.
+let m13 = mismatches(plan, one_repeat,
+                     ~constraints: [within_each(no_repeats(color))])
+let r13 = names(m13) == ["within_each(no_repeats(color))"]
+report("a wrapped constraint reads as the nesting: " ++ to_string(names(m13)),
+       r13)
+
+// ========================================== 5. a built-in constraint fails too
+// The crossing is a constraint like any other, so it is reported the same way.
+// Here trial 3 repeats trial 0's combination and (blue, blue) never occurs.
+let dup = [["red", "red"], ["red", "blue"],
+           ["blue", "red"], ["red", "red"]]
+let m5 = mismatches(plan, dup)
+let r5 = names(m5).contains("crossed") && trials_for(m5, "crossed") != []
+report("the crossing is reported like any other constraint: "
+         ++ to_string(names(m5)), r5)
+
+// ============================================= 6. check_sequence cannot drift
+// `check_sequence` is the same walk asking a smaller question. Over a sound
+// sequence, two broken ones and whatever the solver returns, the two agree.
+let solved = synthesize_trials(plan, 5, ~strategy: #'iterate, ~solver: S)
+let cases = [sound, one_repeat, dup] ++ solved
+let r6:
+  for values(ok = #true) (s in cases):
+    let extra = [no_repeats(color)]
+    ok && check_sequence(plan, s, ~constraints: extra)
+            == names(mismatches(plan, s, ~constraints: extra))
+report("check_sequence agrees with mismatches over "
+         ++ to_string(cases.length()) ++ " sequences", r6)
+
+// ================================================== 7. the wrong shape errors
+// A sequence of the wrong length is not a constraint that failed, it is the
+// wrong input. The silent case is the one that matters: no requirement names a
+// trial past the last, so a sequence LONGER than the design was accepted
+// before this check, with the extra trials never read.
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+fun refused(label, want, thunk):
+  let msg = caught(thunk)
+  let ok = msg && to_string(msg).contains(want)
+  report(label, ok)
+  when !ok
+  | println("          got " ++ (if msg | to_string(msg) | "no error"))
+  ok
+
+println("")
+let r7 = refused("a sequence with too few trials is refused   ", "4 trials",
+                 fun (): check_sequence(plan, [["red", "red"]]))
+let r8 = refused("a sequence with too many trials is refused  ", "5 trials",
+                 fun (): check_sequence(plan, sound ++ [["red", "red"]]))
+let r9 = refused("a trial missing a factor is refused         ", "2 factors",
+                 fun (): mismatches(plan, [["red", "red"], ["red"],
+                                           ["blue", "red"], ["blue", "blue"]]))
+
+// A row may be LONGER than the design: continuous factors are appended as
+// extra columns, and the checker reads the design's columns and ignores the
+// rest. That has to keep working.
+let padded: for List (t in sound): t ++ [0.5]
+let r10 = check_sequence(plan, padded) == []
+report("a row with extra columns is still checked, not refused", r10)
+
+// ============================================= 8. and it works through Choice
+// `latin_square` hands the cycle's starting point to the solver, so the
+// checker searches the options. A failure is then reported under the option
+// that fails fewest -- the most charitable reading -- rather than an arbitrary
+// one, which is what makes the trials it names worth looking at.
+factor a2: ["a1", "a2"]
+factor b2: ["b1", "b2"]
+experiment square:
+  ~design: [a2, b2]
+  ~cross: [a2, b2]
+  ~constraints: [latin_square([a2, b2])]
+
+let squares = synthesize_trials(square, 1, ~strategy: #'iterate, ~solver: S)
+let r11 = squares.length() == 1 && mismatches(square, squares[0]) == []
+report("a latin square the solver produced has no mismatches", r11)
+
+// flip the second factor on trial 2: no start of the cycle explains it
+let bent:
+  for List (i in 0..4):
+    let t = squares[0][i]
+    if i == 2 | [t[0], (if t[1] == "b1" | "b2" | "b1")] | t
+let ls = "latin_square([a2, b2])"
+let m12 = mismatches(square, bent)
+let r12 = names(m12).contains(ls) && trials_for(m12, ls).contains(2)
+report("a bent square reports " ++ ls ++ ", naming trial 2: "
+         ++ to_string(names(m12)) ++ " "
+         ++ to_string(trials_for(m12, ls)), r12)
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0
+        | "mismatches reports what failed and where, and refuses a sequence of the wrong shape"
+        | to_string(bad) ++ " FAILED")
