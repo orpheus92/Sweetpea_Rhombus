@@ -1,0 +1,73 @@
+#lang rhombus
+// Gratton (1992), ported from SweetPea Python's example_programs/Gratton1992.py.
+//
+// A flanker design. Four derived factors sit on top of two basic ones, two of
+// them reading the previous trial, and the crossing balances a basic factor
+// against two of those transitions.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor target_direction: ["1", "-1"]
+factor congruency: ["congruent", "incongruent"]
+
+// A transition over congruency: four levels, exhaustive over the two
+// previous x two current combinations. The names are SweetPea's; read them
+// as current-then-previous, which is how its predicates are written.
+factor congruency_transition(congruency) ~width 2:
+  [derived con_con(prev, now): now == "congruent" && prev == "congruent",
+   derived con_inc(prev, now): now == "congruent" && prev == "incongruent",
+   derived inc_con(prev, now): now == "incongruent" && prev == "congruent",
+   derived inc_inc(prev, now): now == "incongruent" && prev == "incongruent"]
+
+// The flanker follows from the target and the congruency: nothing chooses it.
+factor flanker_direction(target_direction, congruency):
+  [derived flank_1(td, c):
+     (td == "1" && c == "congruent") || (td == "-1" && c == "incongruent"),
+   else flank_neg1]
+
+factor correct_response(target_direction):
+  [derived left(td): td == "1",
+   else right]
+
+factor response_transition(correct_response) ~width 2:
+  [derived repeat(prev, now): prev == now,
+   else switch]
+
+experiment gratton:
+  ~design: [target_direction, congruency, flanker_direction,
+            congruency_transition, correct_response, response_transition]
+  ~cross: [target_direction, congruency_transition, response_transition]
+
+let S = "cryptominisat5"
+let g = geometry_of(gratton)
+
+println("Gratton (1992), as SweetPea's example_programs/Gratton1992.py states it.")
+println("")
+println("  crossing: target direction x congruency transition x response")
+println("            transition = 2 x 4 x 2 = 16 combinations")
+println("  both transitions read the previous trial, so the crossing cannot")
+println("  use trial 0: " ++ to_string(g.n_trials) ++ " trials, 16 + "
+          ++ to_string(g.n_trials - 16) ++ " of preamble")
+println("")
+
+let trials = synthesize_trials(gratton, 1, ~strategy: #'iterate, ~solver: S)
+if trials.length() == 0
+| println("  no sequence")
+| print_trials(gratton, trials[0])
+  println("")
+  // Nothing in the design states the flanker or the response: both follow.
+  let wrong:
+    for values(n = 0) (t in trials[0]):
+      let want_flank:
+        if (t[0] == "1" && t[1] == "congruent")
+             || (t[0] == "-1" && t[1] == "incongruent")
+        | "flank_1"
+        | "flank_neg1"
+      let want_resp = if t[0] == "1" | "left" | "right"
+      if t[2] == want_flank && t[4] == want_resp | n | n + 1
+  println("  trials whose flanker or response contradicts the target: "
+            ++ to_string(wrong))
+  println("  (the empty cells on trial 1 are the two transitions, which have")
+  println("   no previous trial to read)")

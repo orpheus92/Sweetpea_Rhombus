@@ -1,0 +1,92 @@
+#lang rhombus
+// CSV export and the name-keyed form, which are SweetPea's
+// save_experiments_csv and experiments_to_dicts.
+//
+// The checks are on the text, not on a round trip through a parser: the
+// point of a CSV writer is the exact bytes it produces.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+factor color: ["red", "blue"]
+factor size:  ["small", "large"]
+
+experiment plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+
+let seq = [["red", "small"], ["red", "large"],
+           ["blue", "small"], ["blue", "large"]]
+
+// ============================ 1. the text
+let text = trials_to_csv(plan, seq)
+let want = "color,size\nred,small\nred,large\nblue,small\nblue,large\n"
+let r1 = text == want
+report("header row then one row per trial", r1)
+when !r1
+| println("          got:  " ++ to_string(text))
+  println("          want: " ++ to_string(want))
+
+// ============================ 2. an empty cell for a factor with no level
+// A window factor has no level on the first trial, and that must come out as
+// an empty field rather than as `#false`.
+factor repeated(color) ~width 2:
+  [derived same(prev, now): prev == now,
+   derived switch(prev, now): prev != now]
+experiment win:
+  ~design: [color, repeated]
+  ~cross: [color]
+  ~min_trials: 3
+let wseq = synthesize_trials(win, 1, ~strategy: #'iterate, ~solver: S)[0]
+let wtext = trials_to_csv(win, wseq)
+let first_row = String.split(wtext, "\n")[1]
+let r2 = first_row.contains(",") && !wtext.contains("#false")
+report("a preamble trial writes an empty field, not #false: "
+         ++ to_string(first_row), r2)
+
+// ============================ 3. quoting
+// A level name holding a comma must be quoted, and one holding a quote must
+// have it doubled, or the file cannot be read back.
+factor odd: ["a,b", "say \"hi\""]
+experiment q:
+  ~design: [odd]
+  ~cross: [odd]
+let qtext = trials_to_csv(q, [["a,b"], ["say \"hi\""]])
+let r3 = qtext.contains("\"a,b\"") && qtext.contains("\"say \"\"hi\"\"\"")
+report("a comma is quoted and a quote is doubled", r3)
+when !r3
+| println("          got: " ++ to_string(qtext))
+
+// ============================ 4. files on disk
+let paths = save_experiments_csv(plan, [seq, seq], ~prefix: "/tmp/sp_r_export")
+let r4 = paths == ["/tmp/sp_r_export_0.csv", "/tmp/sp_r_export_1.csv"]
+report("one file per sequence, numbered from 0: " ++ to_string(paths), r4)
+
+fun slurp(path):
+  let ip = Port.Input.open_file(path)
+  let s: for values(acc = "") (line in ip.lines()): acc ++ line ++ "\n"
+  ip.close()
+  s
+let r5 = slurp(paths[0]) == want
+report("the file holds what trials_to_csv produced", r5)
+
+// ============================ 5. the name-keyed form
+let dicts = experiments_to_dicts(plan, [seq])
+let r6 = dicts.length() == 1 && dicts[0].length() == 4
+           && dicts[0][0]["color"] == "red" && dicts[0][0]["size"] == "small"
+           && dicts[0][3]["color"] == "blue"
+report("experiments_to_dicts keys each trial by factor name", r6)
+
+// a factor with no level keeps #false, so the absence stays visible
+let wd = experiments_to_dicts(win, [wseq])
+let r7 = wd[0][0]["repeated"] == #false
+report("a factor with no level on a trial keeps #false in the map", r7)
+
+let results = [r1, r2, r3, r4, r5, r6, r7]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0 | "CSV export and the name-keyed form agree" | to_string(bad) ++ " FAILED")

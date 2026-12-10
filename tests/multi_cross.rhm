@@ -1,0 +1,125 @@
+#lang rhombus
+// Several crossings over one design, which is SweetPea's MultiCrossBlock.
+//
+// `~cross` takes either a list of factors, as always, or a list of such
+// lists. Each crossing is balanced on its own, over its own combinations;
+// the block is as long as the largest of them needs, and a smaller crossing
+// spreads its combinations over the same trials.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+factor color: ["red", "blue"]
+factor size:  ["small", "large"]
+factor task:  ["go", "stop"]
+
+// ============================ 1. one crossing written the old way
+// The single-crossing path must be untouched: 2x2 is 4 trials and 24
+// orderings, exactly as before this change.
+experiment one:
+  ~design: [color, size]
+  ~cross: [color, size]
+let g1 = geometry_of(one)
+let r1 = g1.n_trials == 4 && g1.combos.length() == 4
+           && g1.cross_idxs.length() == 1
+           && synthesize_trials(one, 100, ~strategy: #'iterate, ~solver: S).length() == 24
+report("a single crossing is unchanged: " ++ to_string(g1.n_trials)
+         ++ " trials, 24 sequences", r1)
+
+// ============================ 2. the same crossing, written as a list of one
+// Writing [[color, size]] must mean exactly what [color, size] means.
+experiment one_nested:
+  ~design: [color, size]
+  ~cross: [[color, size]]
+let g1b = geometry_of(one_nested)
+let r2 = g1b.n_trials == g1.n_trials && g1b.combos.length() == g1.combos.length()
+           && g1b.cross_idxs == g1.cross_idxs && g1b.cross_of == g1.cross_of
+report("[[color, size]] is the same design as [color, size]", r2)
+
+// ============================ 3. two crossings
+// colour x size and colour x task are both 4 combinations, so the block is
+// 4 trials and each crossing uses each of its combinations once.
+experiment two:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [color, task]]
+let g2 = geometry_of(two)
+let r3 = g2.n_trials == 4 && g2.cross_idxs.length() == 2
+           && g2.combos.length() == 8
+           && g2.cross_of == [0, 0, 0, 0, 1, 1, 1, 1]
+report("two crossings: " ++ to_string(g2.n_trials) ++ " trials, "
+         ++ to_string(g2.combos.length()) ++ " combinations over "
+         ++ to_string(g2.cross_idxs.length()) ++ " crossings", r3)
+
+let got = synthesize_trials(two, 200, ~strategy: #'iterate, ~solver: S)
+// every sequence must balance BOTH crossings
+fun balanced(s, a, b):
+  for values(ok = #true) (va in ["red", "blue"]):
+    for values(o = ok) (vb in (if b == 2 | ["go", "stop"] | ["small", "large"])):
+      let n:
+        for values(m = 0) (t in s): if t[a] == va && t[b] == vb | m + 1 | m
+      o && n == 1
+let both:
+  for values(ok = #true) (s in got): ok && balanced(s, 0, 1) && balanced(s, 0, 2)
+let r4 = got.length() > 0 && both
+report("every sequence balances both crossings ("
+         ++ to_string(got.length()) ++ " sequences)", r4)
+
+// the checker agrees with the solver, through the same requirements
+let checked:
+  for values(ok = #true) (s in got): ok && check_sequence(two, s) == []
+report("the checker accepts what the solver produced", checked)
+
+// and rejects a sequence that satisfies only the first crossing
+let only_first = [["red", "small", "go"], ["red", "large", "go"],
+                  ["blue", "small", "stop"], ["blue", "large", "stop"]]
+let r5 = check_sequence(two, only_first) != []
+report("a sequence balancing only colour x size is rejected: "
+         ++ to_string(check_sequence(two, only_first)), r5)
+
+// ============================ 4. crossings of different sizes
+// colour x size is 4, colour alone is 2. The block is 4 trials, and the
+// smaller crossing spreads its 2 combinations over them -- twice each.
+experiment uneven:
+  ~design: [color, size]
+  ~cross: [[color, size], [color]]
+  ~mode: #'weight   // crossings of different sizes need this, as SweetPea does
+let g3 = geometry_of(uneven)
+let gotu = synthesize_trials(uneven, 50, ~strategy: #'iterate, ~solver: S)
+let spread:
+  for values(ok = #true) (s in gotu):
+    for values(o = ok) (v in ["red", "blue"]):
+      let n: for values(m = 0) (t in s): if t[0] == v | m + 1 | m
+      o && n == 2
+let r6 = g3.n_trials == 4 && gotu.length() == 24 && spread
+report("a smaller crossing spreads over the same trials: "
+         ++ to_string(g3.n_trials) ++ " trials, each colour twice", r6)
+
+// ============================ 5. constraints still name factors plainly
+let cons = synthesize_trials(two, 50, ~constraints: [no_repeats(color)],
+                             ~strategy: #'iterate, ~solver: S)
+let alt:
+  for values(ok = #true) (s in cons):
+    for values(o = ok) (i in 1..s.length()): o && s[i][0] != s[i - 1][0]
+let r7 = cons.length() > 0 && alt
+report("a constraint applies across several crossings unchanged", r7)
+
+// ============================ 6. #'random is refused, by name
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+let msg = caught(fun (): synthesize_trials(two, 1, ~strategy: #'random))
+let r8 = msg && to_string(msg).contains("one crossing")
+report("#'random refuses several crossings rather than hanging", r8)
+when !r8
+| println("          got " ++ (if msg | to_string(msg) | "no error"))
+
+let results = [r1, r2, r3, r4, checked, r5, r6, r7, r8]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0 | "several crossings are each balanced" | to_string(bad) ++ " FAILED")

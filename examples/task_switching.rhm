@@ -1,0 +1,72 @@
+#lang rhombus
+// Task switching, ported from SweetPea Python's
+// example_programs/TaskSwitching_simple.py.
+//
+// Three basic factors crossed, four derived factors following from them, and
+// a run-length cap on each of the two transitions.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color:  ["red", "blue", "green"]
+factor motion: ["up", "down"]
+factor task:   ["color", "motion"]
+
+// The response depends on which task is being done and on that task's value.
+factor response(task, color, motion):
+  [derived left(t, c, m):
+     (t == "color" && c == "red") || (t == "motion" && m == "up"),
+   else right]
+
+// Congruent when both features point to the same response.
+factor congruency(color, motion):
+  [derived congruent(c, m):
+     (c == "red" && m == "up") || (c == "blue" && m == "down"),
+   else incongruent]
+
+factor task_transition(task) ~width 2:
+  [derived task_repeat(prev, now): prev == now,
+   else task_switch]
+
+factor resp_transition(response) ~width 2:
+  [derived resp_repeat(prev, now): prev == now,
+   else resp_switch]
+
+// `resp_transition` reads `response`, which is itself derived: a chain two
+// deep, so its levels begin a trial later than a transition over a basic
+// factor would.
+experiment switching:
+  ~design: [color, motion, task, congruency, response,
+            task_transition, resp_transition]
+  ~cross: [color, motion, task]
+  ~constraints: [at_most_k_in_a_row(7, task_transition),
+                 at_most_k_in_a_row(7, resp_transition)]
+
+let S = "cryptominisat5"
+let g = geometry_of(switching)
+
+println("Task switching, as SweetPea's TaskSwitching_simple.py states it.")
+println("")
+println("  crossing: colour x motion x task = 3 x 2 x 2 = 12 combinations")
+println("  " ++ to_string(g.n_trials) ++ " trials")
+println("")
+println("  where each factor's levels begin:")
+for (i in 0..g.factors.length()):
+  println("     " ++ g.factors[i].name ++ ": trial "
+            ++ to_string(g.preamble[i]))
+println("")
+
+let trials = synthesize_trials(switching, 1, ~strategy: #'iterate, ~solver: S)
+if trials.length() == 0
+| println("  no sequence satisfies the constraints")
+| print_trials(switching, trials[0])
+  println("")
+  println("  task column:       "
+            ++ to_string(for List (t in trials[0]): t[2]))
+  println("  task_transition:   "
+            ++ to_string(for List (t in trials[0]):
+                           (if t[5] == #false | "-" | t[5])))
+  println("  (at_most_k_in_a_row(7, ...) caps each transition level at seven")
+  println("   consecutive trials; with twelve trials it rarely binds, which")
+  println("   is why SweetPea's own example sets k there too)")

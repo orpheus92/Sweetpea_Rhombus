@@ -119,3 +119,40 @@
  hand when the design is already long enough.
 
 }
+
+@section{Getting the trials out}
+
+@doc(
+  fun save_experiments_csv(exp :: Experiment, trials :: List,
+                           ~prefix: prefix :: String = "experiment") :: List
+  fun trials_to_csv(exp :: Experiment, seq :: List) :: String
+){
+
+ @rhombus(save_experiments_csv) writes one file per sequence, named
+ @tt{<prefix>_<k>.csv} counting from 0, as SweetPea does. It returns the list
+ of paths it wrote rather than nothing, so a caller can report or clean up.
+
+ @rhombus(trials_to_csv) returns one sequence as CSV text, header included, for
+ a caller that wants to send it somewhere other than a file.
+
+ Both follow RFC 4180: a field holding a comma, a quote or a newline is quoted,
+ and a quote inside it is doubled. A factor with no level on a trial writes an
+ empty field, which is what @rhombus(print_trials) shows as an empty cell.
+
+}
+
+@doc(
+  fun experiments_to_dicts(exp :: Experiment, trials :: List) :: List
+){
+
+ Each trial as a map from factor name to level value, keeping
+ @rhombus(#false) for a factor with no level on that trial so the absence stays
+ visible.
+
+ SweetPea also has @tt{experiments_to_tuples} and @tt{simplify_experiments}.
+ Those exist because its native form is column-major --- a dict from factor
+ name to a list of values --- so a list-of-trials view has to be built. Here a
+ sequence is already a list of trials, so both would be the identity and
+ neither is provided.
+
+}

@@ -69,6 +69,30 @@ To install this library itself, from a checkout:
   raco pkg install --auto
 }
 
+@subsection{Building this documentation}
+
+This document is written in Rhombus Scribble, so building it needs one more
+package:
+
+@verbatim{
+  raco pkg install --auto rhombus-scribble-lib
+  scribble --htmls scribblings/sweetpea.scrbl
+}
+
+That writes a @tt{sweetpea} directory beside the sources; open
+@tt{sweetpea/index.html}. Use @tt{scribble --pdf} instead for a PDF, which
+additionally needs @tt{pdflatex}.
+
+To have the documentation built and installed along with the package, so that
+@tt{raco docs} finds it, add these to @tt{info.rkt}:
+
+@verbatim{
+  (define scribblings '(("scribblings/sweetpea.scrbl" (multi-page))))
+  (define build-deps '("rhombus-scribble-lib" "scribble-lib" "racket-doc"))
+}
+
+and run @tt{raco setup -l sweetpea-rhombus}.
+
 @section{Quick start}
 
 @verbatim{
@@ -192,6 +216,42 @@ that is what they are in SweetPea, where @tt{MinimumTrials.apply} only sets a
 field on the block and its checker returns true unconditionally.
 @rhombus(cover_all_combinations) is available as a plain constraint when the
 design is already long enough.
+
+@subsection{Several crossings at once}
+
+A design often has to balance more than one thing. @rhombus(~cross) takes a
+list of lists for that, which is SweetPea's @tt{MultiCrossBlock}:
+
+@rhombusblock(
+  experiment plan:
+    ~design: [color, size, task]
+    ~cross: [[color, size], [color, task]]
+)
+
+Each crossing is balanced on its own, over its own combinations. The block is
+as long as the largest of them needs, and a crossing smaller than that spreads
+its combinations over the same trials --- which the floor/ceiling bounds above
+already said for @rhombus(~min_trials), so this needed no new machinery.
+
+Two restrictions, both SweetPea's:
+
+@itemlist(
+  @item{Crossings of @italic{different sizes} are refused unless you ask for
+        them with @rhombus(~mode: #'weight), which is its
+        @tt{RepeatMode.WEIGHT}. The default, @rhombus(#'equal), matches
+        @tt{RepeatMode.EQUAL}: it would rather refuse than pick a way to
+        reconcile them.}
+  @item{Crossings must share a @italic{preamble}. A window factor in one
+        crossing and not another gives them different ones, and they would
+        then be balanced over different stretches of trials. SweetPea's
+        @tt{AlignmentMode.EQUAL_PREAMBLE}, its default, raises there too; its
+        @tt{POST_PREAMBLE} and @tt{PARALLEL_START} modes allow it and are not
+        implemented here.}
+)
+
+@rhombus(#'iterate) and @rhombus(check_sequence) handle any number of
+crossings. @rhombus(#'random) lays out the first and reaches the rest by
+rejection, which is correct for every configuration and costs only speed.
 
 @subsection{Counting trials}
 
@@ -465,6 +525,26 @@ critical value of 49.73. The test asserts at p=.001 rather than p=.05
 deliberately, since a chi-square test at p=.05 rejects a correct sampler about
 one run in twenty.
 
+@section{Getting the trials out}
+
+@rhombusblock(
+  print_experiments(plan, synthesize_trials(plan, 3))
+  save_experiments_csv(plan, synthesize_trials(plan, 3))
+)
+
+@rhombus(print_experiments) is for reading; @rhombus(save_experiments_csv) is
+for keeping. The second writes @tt{experiment_0.csv}, @tt{experiment_1.csv} and
+so on --- one file per sequence, a header row of factor names, one row per
+trial --- and returns the paths it wrote. Pass @rhombus(~prefix) to put them
+somewhere else.
+
+Quoting follows RFC 4180, so a level name containing a comma survives the round
+trip. A factor with no level on a trial, such as a window factor inside its
+preamble, writes an empty field.
+
+@rhombus(experiments_to_dicts) gives the same data keyed by factor name, for
+feeding something other than a file.
+
 @section{Running everything}
 
 @verbatim{
@@ -486,16 +566,31 @@ thing that was wrong.
 The notation's checks happen at compile time; the encoding does not ---
 everything from @rhombus(geometry_of) onward runs at run time.
 
-Not implemented: the @tt{optional} factors of @tt{CoverAllCombinations};
-@tt{Relax}, which searches over @italic{k} rather than declaring anything;
-continuous factors, which SweetPea also keeps out of the solver;
-@tt{LatinSquare} over three or more factors, which needs an odometer over the
-rotations of all but the longest; and @tt{MultiCrossBlock}, more than one
-crossing over the same design. @tt{Merge} in its full sense, several crossings
-solved concurrently, is not attempted.
+Not implemented:
 
-CMSGen and UniGen are not offered as strategies. Both are largely a matter of
-invoking a different solver executable, but neither binary was available to
-test against.
+@itemlist(
+  @item{The @tt{optional} factors of @tt{CoverAllCombinations}, and
+        @tt{Relax}, which searches over @italic{k} rather than declaring
+        anything. Both belong to SweetPea's concession ladder, which sits
+        awkwardly with declaring a constraint once.}
+  @item{Continuous factors and their distributions. SweetPea keeps these out
+        of the solver too, so they are a separate pass rather than encoding
+        work.}
+  @item{@tt{LatinSquare} over three or more factors, which needs an odometer
+        over the rotations of all but the longest.}
+  @item{@tt{MultiCrossBlock}'s @tt{AlignmentMode.POST_PREAMBLE} and
+        @tt{PARALLEL_START}; the crossings themselves are supported, and so
+        are its @tt{EQUAL} and @tt{WEIGHT} repeat modes.}
+  @item{@tt{Repeat} and @tt{Merge}, and with them @tt{RepeatMode.REPEAT} and
+        the per-crossing sustain counts they carry.}
+)
+
+Two of nine sampling strategies are offered: @rhombus(#'iterate), which is
+@tt{IterateSATGen}, and @rhombus(#'random), which is @tt{RandomGen}. Of the
+rest, @tt{UniformGen}, @tt{CMSGen} and @tt{UniGen} would be worth having ---
+CMSGen and UniGen are largely a matter of invoking a different solver
+executable, but neither binary was available to test against. @tt{SMGen} and
+@tt{GuidedGen} are measurably non-uniform and @tt{IterateILPGen} is parked
+upstream, so none of those three is a target.
 
 @include_section("reference.scrbl")

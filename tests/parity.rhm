@@ -1,0 +1,156 @@
+#lang rhombus
+// Designs taken from SweetPea Python's example_programs, checked for the
+// things that can be checked without SweetPea installed: the trial count the
+// geometry works out, and that the solver and the checker agree about every
+// sequence produced.
+//
+// The counts are the ones SweetPea's own geometry gives for these designs:
+// one trial per crossed combination, plus the preamble a crossed transition
+// factor forces.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+// ============================ 1. Gratton (1992)
+factor target_direction: ["1", "-1"]
+factor congruency: ["congruent", "incongruent"]
+factor congruency_transition(congruency) ~width 2:
+  [derived con_con(prev, now): now == "congruent" && prev == "congruent",
+   derived con_inc(prev, now): now == "congruent" && prev == "incongruent",
+   derived inc_con(prev, now): now == "incongruent" && prev == "congruent",
+   derived inc_inc(prev, now): now == "incongruent" && prev == "incongruent"]
+factor flanker_direction(target_direction, congruency):
+  [derived flank_1(td, c):
+     (td == "1" && c == "congruent") || (td == "-1" && c == "incongruent"),
+   else flank_neg1]
+factor correct_response(target_direction):
+  [derived left(td): td == "1",
+   else right]
+factor response_transition(correct_response) ~width 2:
+  [derived repeat(prev, now): prev == now,
+   else switch]
+
+experiment gratton:
+  ~design: [target_direction, congruency, flanker_direction,
+            congruency_transition, correct_response, response_transition]
+  ~cross: [target_direction, congruency_transition, response_transition]
+
+let gg = geometry_of(gratton)
+// 2 x 4 x 2 = 16 combinations, and the two crossed transitions cannot be
+// scored on trial 0, so the block is one trial longer
+let r1 = gg.combos.length() == 16 && gg.n_trials == 17
+report("Gratton: 16 combinations over " ++ to_string(gg.n_trials)
+         ++ " trials (16 + 1 of preamble)", r1)
+
+let gs = synthesize_trials(gratton, 2, ~strategy: #'iterate, ~solver: S)
+let g_ok:
+  for values(ok = #true) (s in gs): ok && check_sequence(gratton, s) == []
+let r2 = gs.length() > 0 && g_ok
+report("Gratton: the checker accepts what the solver produced ("
+         ++ to_string(gs.length()) ++ " sequences)", r2)
+
+// the derived columns really follow from the basic ones
+let derived_ok:
+  for values(ok = #true) (s in gs):
+    for values(o = ok) (t in s):
+      let want_flank:
+        if (t[0] == "1" && t[1] == "congruent")
+             || (t[0] == "-1" && t[1] == "incongruent")
+        | "flank_1"
+        | "flank_neg1"
+      o && t[2] == want_flank && t[4] == (if t[0] == "1" | "left" | "right")
+report("Gratton: flanker and response follow from the target", derived_ok)
+
+// ============================ 2. Task switching
+factor color:  ["red", "blue", "green"]
+factor motion: ["up", "down"]
+factor task:   ["color", "motion"]
+factor response(task, color, motion):
+  [derived left_r(t, c, m):
+     (t == "color" && c == "red") || (t == "motion" && m == "up"),
+   else right_r]
+factor task_transition(task) ~width 2:
+  [derived t_repeat(prev, now): prev == now,
+   else t_switch]
+factor resp_transition(response) ~width 2:
+  [derived r_repeat(prev, now): prev == now,
+   else r_switch]
+
+experiment switching:
+  ~design: [color, motion, task, response, task_transition, resp_transition]
+  ~cross: [color, motion, task]
+  ~constraints: [at_most_k_in_a_row(7, task_transition),
+                 at_most_k_in_a_row(7, resp_transition)]
+
+let sg = geometry_of(switching)
+// nothing crossed reads a previous trial, so there is no preamble to add
+let r3 = sg.combos.length() == 12 && sg.n_trials == 12
+report("Task switching: 12 combinations over " ++ to_string(sg.n_trials)
+         ++ " trials, no preamble (no transition is crossed)", r3)
+
+let ss = synthesize_trials(switching, 2, ~strategy: #'iterate, ~solver: S)
+let s_ok:
+  for values(ok = #true) (s in ss): ok && check_sequence(switching, s) == []
+let r4 = ss.length() > 0 && s_ok
+report("Task switching: solver and checker agree", r4)
+
+// a chain two deep: resp_transition reads response, which is derived
+let r5 = sg.preamble[5] == 1 && sg.preamble[4] == 1
+report("Task switching: both transitions begin at trial 1", r5)
+
+// ============================ 3. crossings of different sizes
+// SweetPea's Multiple_crossings_different_crossing_size.py: f1 x f3 is 8
+// combinations and f2 alone is 3, so the block is 8 trials and f2's three
+// levels take the floor and ceiling of 8/3.
+factor f1: ["A", "B", "C", "D"]
+factor f2: ["a", "b", "c"]
+factor f3: ["1", "2"]
+// SweetPea needs mode=RepeatMode.WEIGHT here, since its default refuses
+// crossings of different sizes; ~mode: #'weight is the same request.
+experiment uneven:
+  ~design: [f1, f2, f3]
+  ~cross: [[f1, f3], [f2]]
+  ~mode: #'weight
+let ug = geometry_of(uneven)
+let r6 = ug.n_trials == 8 && ug.combos.length() == 11   // 8 + 3
+report("Different crossing sizes: " ++ to_string(ug.n_trials)
+         ++ " trials, " ++ to_string(ug.combos.length())
+         ++ " combinations across two crossings", r6)
+
+let us = synthesize_trials(uneven, 3, ~strategy: #'iterate, ~solver: S)
+let spread:
+  for values(ok = #true) (s in us):
+    for values(o = ok) (v in ["a", "b", "c"]):
+      let n: for values(m = 0) (t in s): if t[1] == v | m + 1 | m
+      o && n >= 2 && n <= 3
+let u_ok:
+  for values(ok = #true) (s in us): ok && check_sequence(uneven, s) == []
+let r7 = us.length() > 0 && spread && u_ok
+report("Different crossing sizes: each f2 level appears 2 or 3 times in 8"
+         ++ " trials", r7)
+
+// ============================ 4. the default refuses them
+// SweetPea's MultiCrossBlock defaults to RepeatMode.EQUAL, which raises on
+// crossings of different sizes rather than pick a reconciliation.
+experiment uneven_default:
+  ~design: [f1, f2, f3]
+  ~cross: [[f1, f3], [f2]]
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+let msg = caught(fun (): geometry_of(uneven_default))
+let r8 = msg && to_string(msg).contains("#'weight")
+report("without ~mode: #'weight, different crossing sizes are refused", r8)
+when !r8
+| println("          got " ++ (if msg | to_string(msg) | "no error"))
+
+let results = [r1, r2, derived_ok, r3, r4, r5, r6, r7, r8]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0 | "the ported designs have the geometry SweetPea gives them" | to_string(bad) ++ " FAILED")

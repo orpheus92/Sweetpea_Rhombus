@@ -1,0 +1,81 @@
+#lang rhombus
+// Several crossings over one design -- SweetPea's MultiCrossBlock.
+//
+// A design often has to balance more than one thing at once. Here every
+// colour meets every size, AND every colour meets every task, in the same
+// four trials. Neither crossing alone would give that.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color: ["red", "blue"]
+factor size:  ["small", "large"]
+factor task:  ["go", "stop"]
+
+// one crossing: colour x size. task is in the design, so it varies freely.
+experiment single:
+  ~design: [color, size, task]
+  ~cross: [color, size]
+
+// two crossings, balanced at once
+experiment both:
+  ~design: [color, size, task]
+  ~cross: [[color, size], [color, task]]
+
+let S = "cryptominisat5"
+
+fun count_pairs(s, a, b, va, vb):
+  for values(n = 0) (t in s): if t[a] == va && t[b] == vb | n + 1 | n
+
+fun show(label, exp):
+  println(label)
+  let g = geometry_of(exp)
+  println("  " ++ to_string(g.cross_idxs.length()) ++ " crossing(s), "
+            ++ to_string(g.n_trials) ++ " trials")
+  let s = synthesize_trials(exp, 1, ~strategy: #'iterate, ~solver: S)[0]
+  print_trials(exp, s)
+  println("  colour x task counts: "
+            ++ to_string(for List (p in [["red","go"], ["red","stop"],
+                                         ["blue","go"], ["blue","stop"]]):
+                           count_pairs(s, 0, 2, p[0], p[1])))
+  println("")
+
+show("crossing colour x size only -- task follows along:", single)
+show("crossing colour x size AND colour x task:", both)
+
+println("With one crossing the colour/task counts are whatever the solver")
+println("reached; with two they are 1, 1, 1, 1, because the second crossing")
+println("says so. The block stays four trials either way: the length is set")
+println("by the largest crossing, and here both need four.")
+println("")
+
+// A crossing may be smaller than the block. Its combinations then spread
+// over the same trials, which is what the floor/ceiling bounds in `crossed`
+// already said for ~min_trials.
+experiment uneven:
+  ~design: [color, size]
+  ~cross: [[color, size], [color]]
+  ~mode: #'weight
+let gu = geometry_of(uneven)
+println("colour x size (4 combinations) together with colour alone (2):")
+println("  " ++ to_string(gu.n_trials) ++ " trials, so each colour appears "
+          ++ to_string(gu.n_trials div 2) ++ " times")
+print_trials(uneven, synthesize_trials(uneven, 1, ~strategy: #'iterate,
+                                       ~solver: S)[0])
+println("")
+
+// The checker reads the same requirements, so it judges every crossing.
+let only_first = [["red", "small", "go"], ["red", "large", "go"],
+                  ["blue", "small", "stop"], ["blue", "large", "stop"]]
+println("a sequence that balances colour x size but not colour x task:")
+println("  " ++ to_string(for List (t in only_first): t[0] ++ "/" ++ t[2]))
+println("  checker says: " ++ to_string(check_sequence(both, only_first)))
+
+// #'random lays out one crossing and fills the rest in, so it is refused
+// here rather than left to reject for a long time.
+println("")
+try:
+  synthesize_trials(both, 1, ~strategy: #'random)
+  println("#'random: returned (unexpected)")
+  ~catch e: println("#'random: " ++ to_string(Exn.message(e)))

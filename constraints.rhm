@@ -74,8 +74,12 @@ class Req(atoms, lo, hi)
 // has no level for at all: width-1 for a window factor, 0 otherwise. A
 // trial inside the preamble has no value for that factor, so no level
 // variable of it may be set there.
-class Geom(n_trials, factors, counts, combos, cross_idx, seg_len, sustain,
-           preamble, stride)
+// `cross_idxs` is one list of factor indices per crossing, and `cross_of` is
+// parallel to `combos`, saying which crossing each combination belongs to.
+// With a single crossing -- the usual case -- `cross_idxs` has one element
+// and every entry of `cross_of` is 0.
+class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of, seg_len,
+           sustain, preamble, stride)
 class Constraint(name, reqs)
 
 // Constraints name factors and levels directly; these resolve a name to
@@ -312,8 +316,8 @@ fun within_each(c :: Constraint) :: Constraint:
              fun (geom):
                let one_segment:
                  Geom(geom.seg_len, geom.factors, geom.counts, geom.combos,
-                      geom.cross_idx, geom.seg_len, geom.sustain,
-                      geom.preamble, geom.stride)
+                      geom.cross_idxs, geom.cross_of, geom.seg_len,
+                      geom.sustain, geom.preamble, geom.stride)
                // validated against the segment, so a trial index too large
                // for one segment is refused here rather than landing in the
                // next segment
@@ -359,45 +363,55 @@ constraint consistent() ~given geom:
 // directly, so a longer segment costs nothing here.
 constraint crossed() ~given geom:
   let n_seg = geom.n_trials / geom.seg_len
-  let c = geom.combos.length()
-  // a crossed window factor has no level during the preamble, so the
-  // crossing covers the trials after it
-  let pre:
-    for values(m = 0) (k in 0..geom.cross_idx.length()):
-      let p = geom.preamble[geom.cross_idx[k]]
-      if p > m | p | m
-  let len = geom.seg_len - pre
-  // How many trials one full crossing takes, and how many of them each
-  // combination is entitled to: the product of its levels' weights. With
-  // every weight 1 this is one trial per combination, as usual.
-  fun weight_of(j):
-    for values(w = 1) (k in 0..geom.cross_idx.length()):
-      w * geom.factors[geom.cross_idx[k]].weights[geom.combos[j][k]]
-  let full:
-    for values(t = 0) (j in 0..c): t + weight_of(j)
-  let per_combo:
-    let nested:
-      for List (s in 0..n_seg):
-        for List (j in 0..c):
-          let atoms:
+  // Each crossing is balanced on its own, over its own combinations. With
+  // one crossing this is exactly what it has always been.
+  let nested_all:
+    for List (x in 0..geom.cross_idxs.length()):
+      let idx = geom.cross_idxs[x]
+      // the combinations that belong to this crossing
+      let js:
+        for values(acc = []) (j in 0..geom.combos.length()):
+          if geom.cross_of[j] == x | List.add(acc, j) | acc
+      // a crossed window factor has no level during the preamble, so this
+      // crossing covers the trials after its own longest one
+      let pre:
+        for values(m = 0) (k in 0..idx.length()):
+          let p = geom.preamble[idx[k]]
+          if p > m | p | m
+      let len = geom.seg_len - pre
+      // How many trials one full crossing takes, and how many of them each
+      // combination is entitled to: the product of its levels' weights. With
+      // every weight 1 this is one trial per combination, as usual.
+      fun weight_of(j):
+        for values(w = 1) (k in 0..idx.length()):
+          w * geom.factors[idx[k]].weights[geom.combos[j][k]]
+      let full:
+        for values(t = 0) (j in js): t + weight_of(j)
+      let per_combo:
+        let nested:
+          for List (s in 0..n_seg):
+            for List (j in js):
+              let atoms:
+                for List (k in pre..geom.seg_len):
+                  Comb(s * geom.seg_len + k, j)
+              // this combination's share of the segment, rounded both ways
+              let share = len * weight_of(j)
+              let lo = share div full
+              let hi = if share mod full == 0 | lo | lo + 1
+              Req(atoms, lo, hi)
+        List.append(& nested)
+      // each trial realises exactly one combination OF THIS CROSSING; with
+      // several crossings a trial realises one of each
+      let per_trial:
+        let nested:
+          for List (s in 0..n_seg):
             for List (k in pre..geom.seg_len):
-              Comb(s * geom.seg_len + k, j)
-          // this combination's share of the segment, rounded both ways
-          let share = len * weight_of(j)
-          let lo = share div full
-          let hi = if share mod full == 0 | lo | lo + 1
-          Req(atoms, lo, hi)
-    List.append(& nested)
-  let per_trial:
-    let nested:
-      for List (s in 0..n_seg):
-        for List (k in pre..geom.seg_len):
-          let atoms:
-            for List (j in 0..geom.combos.length()):
-              Comb(s * geom.seg_len + k, j)
-          exactly(1, atoms)
-    List.append(& nested)
-  per_combo ++ per_trial
+              let atoms:
+                for List (j in js): Comb(s * geom.seg_len + k, j)
+              exactly(1, atoms)
+        List.append(& nested)
+      per_combo ++ per_trial
+  List.append(& nested_all)
 
 // NOTE: a Comb atom names a combination of the CROSSED factors only.
 // Factors that appear in ~design but not in ~cross are still subject to

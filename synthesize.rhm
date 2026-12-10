@@ -8,6 +8,9 @@ export:
   synthesize_trials
   print_trials
   print_experiments
+  trials_to_csv
+  save_experiments_csv
+  experiments_to_dicts
   derivation
   cover_all_combinations
   check_sequence
@@ -128,41 +131,92 @@ fun crossing_realizable(design :: List, cross_idx :: List, t :: List) :: Boolean
 
 fun geometry_of(exp :: Experiment) :: Geom:
   let counts = for List (f in exp.design): f.levels.length()
-  // which design positions are crossed
-  let cross_idx:
-    for values(acc = []) (fi in 0..exp.design.length()):
-      let nm = exp.design[fi].name
-      let is_crossed:
-        for values(o = #false) (c in exp.cross): o || c.name == nm
-      if is_crossed | List.add(acc, fi) | acc
-  when cross_idx.length() == 0
-  | error("synthesize_trials: ~cross is empty")
-  let cross_counts = for List (fi in cross_idx): counts[fi]
+  // ~cross is a list of factors, or a list of such lists when the design has
+  // several crossings to balance at once. Normalising to the second shape
+  // leaves the single-crossing path exactly as it was.
+  let crossings:
+    when exp.cross.length() == 0
+    | error("synthesize_trials: ~cross is empty")
+    match exp.cross[0]
+    | [a, ...]: exp.cross
+    | ~else: [exp.cross]
+  // which design positions each crossing covers
+  let cross_idxs:
+    for List (cr in crossings):
+      let idx:
+        for values(acc = []) (fi in 0..exp.design.length()):
+          let nm = exp.design[fi].name
+          let is_crossed:
+            for values(o = #false) (c in cr): o || c.name == nm
+          if is_crossed | List.add(acc, fi) | acc
+      when idx.length() == 0
+      | error("synthesize_trials: a crossing in ~cross is empty")
+      idx
   // Which combinations the crossing is over. With ~require_complete_crossing
   // left true -- SweetPea's default as well -- that is all of them, and a
   // combination that cannot occur leaves the design with no solution. Set it
   // to #false and the combinations that cannot occur are dropped instead,
   // and the crossing is over what is left.
-  let all_combos = combinations(cross_counts)
-  let combos:
-    if exp.complete_crossing
-    | all_combos
-    | all_combos.filter(
-        ~keep: fun (t): crossing_realizable(exp.design, cross_idx, t))
-  when combos.length() == 0
-  | error("experiment " ++ exp.name ++ ": no combination of the crossed"
-            ++ " factors can occur, so there is nothing to cross")
+  let per_crossing_combos:
+    for List (idx in cross_idxs):
+      let all_combos = combinations(for List (fi in idx): counts[fi])
+      let cs:
+        if exp.complete_crossing
+        | all_combos
+        | all_combos.filter(
+            ~keep: fun (t): crossing_realizable(exp.design, idx, t))
+      when cs.length() == 0
+      | error("experiment " ++ exp.name ++ ": no combination of the crossed"
+                ++ " factors can occur, so there is nothing to cross")
+      cs
+  // One flat list of combinations across all crossings, with `cross_of`
+  // saying which crossing each belongs to, so a Comb atom stays a pair.
+  let combos: List.append(& per_crossing_combos)
+  let cross_of:
+    let nested:
+      for List (x in 0..per_crossing_combos.length()):
+        for List (j in 0..per_crossing_combos[x].length()): x
+    List.append(& nested)
   // A level of weight w is combined w times with each combination of the
   // other crossed factors' levels, so a combination is worth the product of
   // its levels' weights and the crossing takes the sum of those. With every
   // combination present and every weight 1 that is the product of the level
   // counts, as usual.
-  fun combo_weight(t):
-    for values(w = 1) (k in 0..cross_idx.length()):
-      let f = exp.design[cross_idx[k]]
+  fun combo_weight_for(idx, t):
+    for values(w = 1) (k in 0..idx.length()):
+      let f = exp.design[idx[k]]
       w * (if t[k] < f.weights.length() | f.weights[t[k]] | 1)
+  let crossing_sizes:
+    for List (x in 0..cross_idxs.length()):
+      for values(tot = 0) (t in per_crossing_combos[x]):
+        tot + combo_weight_for(cross_idxs[x], t)
+  // The block has to be long enough for every crossing, so its length is set
+  // by the largest. A smaller crossing then spreads its combinations over the
+  // same trials, which the floor/ceiling bounds in `crossed` already say --
+  // and which is what SweetPea's RepeatMode.WEIGHT asks for, each combination
+  // appearing at most ceil(trials / crossing size) times.
+  //
+  // That is not its default, though. MultiCrossBlock defaults to
+  // RepeatMode.EQUAL, which refuses crossings of different sizes rather than
+  // choose how to reconcile them, so #'equal is the default here too.
+  let mode = if exp.mode | exp.mode | #'equal
+  when mode != #'equal && mode != #'weight
+  | error("experiment " ++ exp.name ++ ": ~mode must be #'equal or #'weight,"
+            ++ " not " ++ to_string(mode)
+            ++ "\n  SweetPea's RepeatMode.REPEAT belongs to its Repeat block,"
+            ++ " which is not implemented")
+  when mode == #'equal && cross_idxs.length() > 1
+  | for (x in 1..crossing_sizes.length()):
+      when crossing_sizes[x] != crossing_sizes[0]
+      | error("experiment " ++ exp.name ++ ": crossing " ++ to_string(x)
+                ++ " has " ++ to_string(crossing_sizes[x])
+                ++ " combinations but crossing 0 has "
+                ++ to_string(crossing_sizes[0])
+                ++ "\n  crossings of different sizes need ~mode: #'weight,"
+                ++ " which is SweetPea's RepeatMode.WEIGHT;"
+                ++ "\n  its default, RepeatMode.EQUAL, refuses them")
   let crossing_size:
-    for values(tot = 0) (t in combos): tot + combo_weight(t)
+    for values(m = 0) (n in crossing_sizes): if n > m | n | m
   // ~min_trials lengthens the segment. A segment shorter than one full
   // crossing would be impossible, so the keyword can only make it longer,
   // and inside a ~within design it applies to each segment -- which is what
@@ -190,7 +244,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
                   ++ ", the earliest where everything it reads has a level")
         given
   let stride_of: for List (f in exp.design): f.stride
-  for (fi in cross_idx):
+  for (fi in List.append(& cross_idxs)):
     when stride_of[fi] > 1
     | error("experiment " ++ exp.name ++ ": `" ++ exp.design[fi].name
               ++ "` has a stride above 1, so it has no level in most trials"
@@ -202,7 +256,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
                 ++ "`, whose stride is above 1; SweetPea does not allow that"
                 ++ " either")
   let crossed_pre:
-    for values(m = 0) (fi in cross_idx):
+    for values(m = 0) (fi in List.append(& cross_idxs)):
       if pre_of[fi] > m | pre_of[fi] | m
   let body0 = if min_trials > crossing_size | min_trials | crossing_size
   // Coverage can lengthen the design: one trial per combination at least,
@@ -216,7 +270,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
   let inner_trials = body + crossed_pre
   if !exp.within
   | Geom(inner_trials, for List (f in exp.design): plain(f), counts,
-         combos, cross_idx, inner_trials,
+         combos, cross_idxs, cross_of, inner_trials,
          for List (fi in 0..exp.design.length()): 1,
          pre_of, stride_of)
   | // the ~within factors join the design at the end, each held constant
@@ -231,7 +285,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
       (for List (fi in 0..exp.design.length()): 1)
         ++ (for List (f in withins): inner_trials)
     Geom(inner_trials * n_seg, facs, cs, combos,
-         cross_idx, inner_trials, sustain,
+         cross_idxs, cross_of, inner_trials, sustain,
          pre_of ++ (for List (f in withins): 0),
          stride_of ++ (for List (f in withins): 1))
 
@@ -258,13 +312,14 @@ fun comb_definition(geom :: Geom, var_of) :: List:
       let per_j:
         for List (j in 0..geom.combos.length()):
           let combo = geom.combos[j]
+          let idx = geom.cross_idxs[geom.cross_of[j]]
           let negs:
-            for List (k in 0..geom.cross_idx.length()):
-              - var_of(Lev(i, geom.cross_idx[k], combo[k]))
+            for List (k in 0..idx.length()):
+              - var_of(Lev(i, idx[k], combo[k]))
           let forward = List.add(negs, var_of(Comb(i, j)))
           let backward:
-            for List (k in 0..geom.cross_idx.length()):
-              [- var_of(Comb(i, j)), var_of(Lev(i, geom.cross_idx[k], combo[k]))]
+            for List (k in 0..idx.length()):
+              [- var_of(Comb(i, j)), var_of(Lev(i, idx[k], combo[k]))]
           List.cons(forward, backward)
       List.append(& per_j)
   List.append(& nested)
@@ -503,8 +558,9 @@ fun checker_for(geom :: Geom, seq :: List):
     | Lev(i, fi, li): seq[i][fi] == geom.factors[fi].levels[li]
     | Comb(i, j):
         let combo = geom.combos[j]
-        for values(ok = #true) (k in 0..geom.cross_idx.length()):
-          let fi = geom.cross_idx[k]
+        let idx = geom.cross_idxs[geom.cross_of[j]]
+        for values(ok = #true) (k in 0..idx.length()):
+          let fi = idx[k]
           ok && seq[i][fi] == geom.factors[fi].levels[combo[k]]
 
 // Returns the names of the constraints the sequence violates ([] if sound).
@@ -583,9 +639,15 @@ fun set_at(lst :: List, k :: Int, v) :: List:
 fun propose(geom :: Geom, design :: List) :: List:
   let n_fac = geom.factors.length()
   let n_seg = geom.n_trials / geom.seg_len
+  // The skeleton is laid out from the first crossing; a design with several
+  // is refused before reaching here (see synthesize_trials).
+  let idx0 = geom.cross_idxs[0]
+  let js0:
+    for values(acc = []) (j in 0..geom.combos.length()):
+      if geom.cross_of[j] == 0 | List.add(acc, j) | acc
   fun cross_pos(fi):
-    for values(found = -1) (m in 0..geom.cross_idx.length()):
-      if geom.cross_idx[m] == fi | m | found
+    for values(found = -1) (m in 0..idx0.length()):
+      if idx0[m] == fi | m | found
   let sustained_idx:
     for values(acc = []) (fi in 0..n_fac):
       if geom.sustain[fi] > 1 | List.add(acc, fi) | acc
@@ -597,8 +659,8 @@ fun propose(geom :: Geom, design :: List) :: List:
     shuffle(combinations(for List (fi in sustained_idx): geom.counts[fi]))
   // the crossing covers the trials after the longest crossed preamble
   let pre:
-    for values(m = 0) (k in 0..geom.cross_idx.length()):
-      let p = geom.preamble[geom.cross_idx[k]]
+    for values(m = 0) (k in 0..idx0.length()):
+      let p = geom.preamble[idx0[k]]
       if p > m | p | m
   let scored = geom.seg_len - pre
   // the declared factor for a position, which carries the predicates
@@ -629,10 +691,10 @@ fun propose(geom :: Geom, design :: List) :: List:
           // product of its levels' weights
           let one_crossing:
             let nested2:
-              for List (j in 0..geom.combos.length()):
+              for List (j in js0):
                 let w:
-                  for values(acc = 1) (k in 0..geom.cross_idx.length()):
-                    acc * geom.factors[geom.cross_idx[k]].weights[geom.combos[j][k]]
+                  for values(acc = 1) (k in 0..idx0.length()):
+                    acc * geom.factors[idx0[k]].weights[geom.combos[j][k]]
                 for List (r in 0..w): geom.combos[j]
             List.append(& nested2)
           let c = one_crossing.length()
@@ -798,6 +860,62 @@ fun print_experiments(exp :: Experiment, trials :: List) :: Void:
 fun count_sequences(exp :: Experiment) :: Int:
   factorial(geometry_of(exp).n_trials)
 
+
+// ------------------------------------------------------------- exporting
+// SweetPea's `experiments_to_dicts` and `save_experiments_csv`. Python needs
+// a family of converters because its native form is column-major -- a dict
+// from factor name to a list of values. Here a sequence is already a list of
+// trials, so `experiments_to_tuples` and `simplify_experiments` would be the
+// identity and are not provided; only the name-keyed and file forms add
+// anything.
+
+// RFC 4180: a field holding a comma, a quote or a newline is quoted, and any
+// quote inside it is doubled. A factor with no level on a trial writes an
+// empty field, which is what `print_trials` shows as an empty cell.
+fun csv_cell(v) :: String:
+  let s = if v == #false | "" | to_string(v)
+  if s.contains(",") || s.contains("\"") || s.contains("\n")
+  | "\"" ++ String.replace(s, "\"", "\"\"", ~all: #true) ++ "\""
+  | s
+
+fun csv_rows(exp :: Experiment, seq :: List) :: List:
+  let geom = geometry_of(exp)
+  let head_cells: for List (f in geom.factors): csv_cell(f.name)
+  let body:
+    for List (t in seq):
+      let cells: for List (v in t): csv_cell(v)
+      String.join(cells, ",")
+  List.cons(String.join(head_cells, ","), body)
+
+// One sequence as CSV text, header included. Exposed so a caller can hand the
+// text somewhere other than a file, and so a test can check it without
+// touching the filesystem.
+fun trials_to_csv(exp :: Experiment, seq :: List) :: String:
+  for values(acc = "") (line in csv_rows(exp, seq)): acc ++ line ++ "\n"
+
+// One file per sequence, named <prefix>_<k>.csv as SweetPea does. Returns the
+// paths written, rather than nothing, so a caller can report or clean up.
+fun save_experiments_csv(exp :: Experiment, trials :: List,
+                         ~prefix: prefix :: String = "experiment") :: List:
+  for List (k in 0..trials.length()):
+    let path = prefix ++ "_" ++ to_string(k) ++ ".csv"
+    let out = Port.Output.open_file(path, ~exists: #'truncate)
+    Port.Output.using out:
+      for (line in csv_rows(exp, trials[k])):
+        println(line)
+    out.close()
+    path
+
+// Each trial as a map from factor name to level value, keeping #false for a
+// factor with no level on that trial so the absence stays visible.
+fun experiments_to_dicts(exp :: Experiment, trials :: List) :: List:
+  let geom = geometry_of(exp)
+  def [name, ...]: for List (f in geom.factors): f.name
+  for List (seq in trials):
+    for List (t in seq):
+      def [value, ...]: t
+      {name: value, ...}
+
 // ---------------------------------------------------------------- public
 fun synthesize_trials(exp :: Experiment,
                       count :: Int = 1,
@@ -810,6 +928,15 @@ fun synthesize_trials(exp :: Experiment,
   let reqs = all_reqs(geom, exp, extra)
   match strategy
   | #'iterate: gather(geom, var_of, n_vars, reqs, count, [], [], solver, tmp)
-  | #'random: sample_uniformly(exp, geom, extra, count, 10000)
+  | #'random:
+      // The proposal lays out one crossing and fills the rest in; satisfying
+      // a second crossing would be left entirely to rejection, which is slow
+      // enough to look like a hang. Refused by name rather than silently.
+      when geom.cross_idxs.length() > 1
+      | error("synthesize_trials: ~strategy: #'random handles one crossing,"
+                ++ " and this design has "
+                ++ to_string(geom.cross_idxs.length())
+                ++ "\n  use ~strategy: #'iterate")
+      sample_uniformly(exp, geom, extra, count, 10000)
   | ~else: error("synthesize_trials: unknown ~strategy: " ++ to_string(strategy)
                    ++ "\n  known: #'iterate, #'random")

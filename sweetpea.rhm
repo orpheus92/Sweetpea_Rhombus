@@ -27,8 +27,14 @@ export:
 // the earliest trial where every factor it reads has what it needs.
 class Factor(name, levels, params, width, weights, stride, start)
 class DerivedLevel(name, arity, predicate)
+// `mode` is SweetPea's RepeatMode, and matters only with several crossings:
+// #'equal refuses crossings of different sizes, #'weight lets a smaller one
+// repeat to fill the block. #false means no ~mode was written, and reads as
+// #'equal -- the same way ~min_trials and ~cover carry #false when absent.
+// A quoted symbol cannot be written as the default inside the syntax
+// template below, which is what `'#\'equal'` tried and failed to do.
 class Experiment(name, design, cross, constraints, within, in_order, min_trials,
-                 cover, complete_crossing)
+                 cover, complete_crossing, mode)
 
 // A plain level is its own value, a string. A derived level is an object
 // carrying a predicate, and its value is its name -- so a trial reads the
@@ -226,11 +232,12 @@ defn.macro 'experiment $name:
       | '~min_trials: $x': ["min_trials", x]
       | '~cover: $x': ["cover", x]
       | '~require_complete_crossing: $x': ["complete", x]
+      | '~mode: $x': ["mode", x]
       | ~else:
           error("experiment " ++ s ++ ": unrecognized clause `"
                   ++ to_string(c) ++ "`; expected ~design, ~cross, ~within,"
-                  ++ " ~min_trials, ~cover, ~require_complete_crossing"
-                  ++ " or ~constraints")
+                  ++ " ~min_trials, ~cover, ~require_complete_crossing,"
+                  ++ " ~mode or ~constraints")
   fun one(kind):
     for values(found = #false) (p in parsed):
       if p[0] == kind | p[1] | found
@@ -247,7 +254,23 @@ defn.macro 'experiment $name:
   when !cross
   | error("experiment " ++ s ++ ": no ~cross")
   let design_names = names_of(design, "~design")
-  for (f in names_of(cross, "~cross")):
+  // ~cross is either a list of factors, or a list of such lists when the
+  // design has several crossings to balance at once -- SweetPea's
+  // MultiCrossBlock. Both shapes are checked against the design the same
+  // way, by flattening to names.
+  fun cross_names(stx):
+    match stx
+    | '[$g, ...]':
+        let nested:
+          for List (grp in [g, ...]):
+            match grp
+            | '[$f, ...]': for List (x in [f, ...]): id_string(x)
+            | ~else: [id_string(grp)]
+        List.append(& nested)
+    | ~else:
+        error("experiment " ++ s ++ ": ~cross needs a list of factors, or a"
+                ++ " list of lists of factors, written out")
+  for (f in cross_names(cross)):
     when !(design_names.contains(f))
     | error("experiment " ++ s ++ ": `" ++ f
               ++ "` appears in ~cross but not in ~design")
@@ -273,10 +296,12 @@ defn.macro 'experiment $name:
   let mt = one("min_trials")
   let cv = one("cover")
   let rcc = one("complete")
+  let md = one("mode")
   'def $name = Experiment($s, $design, $cross,
                           $(if cons | cons | '[]'),
                           $(if within | within | '#false'),
                           $(if w_ordered | '#true' | '#false'),
                           $(if mt | mt | '#false'),
                           $(if cv | cv | '#false'),
-                          $(if rcc | rcc | '#true'))'
+                          $(if rcc | rcc | '#true'),
+                          $(if md | md | '#false'))'

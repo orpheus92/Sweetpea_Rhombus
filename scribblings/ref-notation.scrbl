@@ -64,13 +64,14 @@
 
   grammar clause
   | ~design: $factor_list
-  | ~cross: $factor_list
+  | ~cross: $factor_list_or_lists
   | ~within: $factor_or_list
   | ~within: $factor_or_list ~in_order
   | ~constraints: $constraint_list
   | ~min_trials: $int_expr
   | ~cover: $factor_list
   | ~require_complete_crossing: $bool_expr
+  | ~mode: $symbol_expr
 ){
 
  Declares an experiment and binds it to @rhombus(name). Only @rhombus(~design)
@@ -95,6 +96,22 @@
  SweetPea's @tt{CoverAllCombinations}. Both are keywords rather than
  constraints because both change how many trials exist, which is geometry
  rather than a condition on an assignment.
+
+ @rhombus(~cross) takes a list of factors, or a list of such lists when the
+ design has several crossings to balance at once --- SweetPea's
+ @tt{MultiCrossBlock}. Each is balanced over its own combinations, and the
+ block is as long as the largest needs.
+
+ @rhombus(~mode) is SweetPea's @tt{RepeatMode}, and bears only on several
+ crossings. @rhombus(#'equal), the default, refuses crossings of different
+ sizes, as @tt{MultiCrossBlock} does. @rhombus(#'weight) lets a smaller
+ crossing repeat to fill the block, each of its combinations appearing at most
+ the ceiling of the trial count over its size. @tt{RepeatMode.REPEAT} belongs
+ to the @tt{Repeat} block and is not implemented.
+
+ Crossings must share a preamble, which is
+ @tt{AlignmentMode.EQUAL_PREAMBLE}; the other alignment modes are not
+ implemented.
 
  @rhombus(~require_complete_crossing) defaults to true, as @tt{CrossBlock}
  does. Set it to false to drop the crossed combinations that cannot occur and
