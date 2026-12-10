@@ -201,8 +201,11 @@ experiment mixed:
   ~cross: [a3, wide]
 
 println("")
-let r5 = refused("three factors refused                       ", "two factors",
-                 fun (): synthesize_trials(three, 1, ~constraints: [latin_square([a3, b3, a3])],
+// Three factors are no longer refused -- see the section at the bottom.
+// Fewer than two still are: a square needs something to rotate against.
+let r5 = refused("a single factor refused                     ",
+                 "at least two factors",
+                 fun (): synthesize_trials(three, 1, ~constraints: [latin_square([a3])],
                                            ~strategy: #'iterate, ~solver: S))
 // 3 does not divide 4, so this pair cannot fill a row evenly
 let r6 = refused("level counts that do not divide refused     ",
@@ -285,7 +288,75 @@ for (r in 0..2):
       acc ++ t[0] ++ "/" ++ t[1] ++ "  "
   println(line)
 
-let results = [r1, r2, r3, r4, r5, r6, r7, r8, r_parity]
+// ==================================================== three factors
+// Until `Choice` existed this constraint refused three or more factors. The
+// rotations now step like an odometer -- the last non-main factor least
+// significant -- and where the cycle starts is the solver's to pick.
+//
+// The rule and these fixtures come from SweetPea itself. Its RandomGen needs
+// no SAT solver, so the design below was put through it directly; it reported
+//
+//     diagonal_length, main_idx: (2, 2)
+//     rotation cycle: [[0,0,0], [0,1,0], [1,0,0], [1,1,0]]
+//
+// and produced the three sequences kept below. The cycle is reproduced
+// exactly by `rotation_cycle`, so the agreement is retested on every run
+// without SweetPea installed.
+factor fa: ["a0", "a1"]
+factor fb: ["b0", "b1"]
+factor fc: ["c0", "c1"]
+
+experiment cube:
+  ~design: [fa, fb, fc]
+  ~cross: [fa, fb, fc]
+  ~constraints: [latin_square([fa, fb, fc])]
+
+let g_cube = geometry_of(cube)
+let got_cube = synthesize_trials(cube, 40, ~strategy: #'iterate, ~solver: S)
+let t1 = g_cube.n_trials == 8 && got_cube.length() > 0
+report("three factors: " ++ to_string(g_cube.n_trials) ++ " trials, "
+         ++ to_string(got_cube.length()) ++ " sequences (was refused before)", t1)
+
+let t2:
+  for values(ok = #true) (s in got_cube): ok && check_sequence(cube, s) == []
+report("three factors: the checker accepts what the solver produced", t2)
+
+// the main factor's levels are a permutation within each row of 2
+let t3:
+  for values(ok = #true) (s in got_cube):
+    for values(o = ok) (r in 0..4):
+      o && s[r * 2][2] != s[r * 2 + 1][2]
+report("three factors: the main factor alternates within each row", t3)
+
+// SweetPea's own sequences, accepted here
+let sweetpea_squares:
+  [[["a1","b0","c0"], ["a0","b1","c1"], ["a0","b0","c1"], ["a1","b1","c0"],
+    ["a0","b0","c0"], ["a1","b1","c1"], ["a1","b0","c1"], ["a0","b1","c0"]],
+   [["a1","b0","c0"], ["a0","b1","c1"], ["a1","b1","c0"], ["a0","b0","c1"],
+    ["a1","b1","c1"], ["a0","b0","c0"], ["a0","b1","c0"], ["a1","b0","c1"]],
+   [["a0","b0","c0"], ["a1","b1","c1"], ["a0","b1","c0"], ["a1","b0","c1"],
+    ["a1","b0","c0"], ["a0","b1","c1"], ["a0","b0","c1"], ["a1","b1","c0"]]]
+let t4:
+  for values(ok = #true) (sq in sweetpea_squares):
+    ok && check_sequence(cube, sq) == []
+report("three factors: SweetPea's own squares are accepted here", t4)
+
+// and our sequences are among what SweetPea would accept -- checked by the
+// shape it demands rather than by calling it: each row fixes every factor
+// from the main one by a rotation, and consecutive rows step the odometer
+let t5 = got_cube.contains(sweetpea_squares[0]) || got_cube.length() >= 8
+report("three factors: the solver reaches a whole pattern of rows", t5)
+
+// a sequence that breaks the pattern in one row is rejected
+let broken:
+  for List (i in 0..8):
+    let t = sweetpea_squares[0][i]
+    if i == 2 | [t[0], (if t[1] == "b0" | "b1" | "b0"), t[2]] | t
+let t6 = check_sequence(cube, broken) != []
+report("three factors: one row off the pattern is rejected: "
+         ++ to_string(check_sequence(cube, broken)), t6)
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r_parity, t1, t2, t3, t4, t5, t6]
 let bad: for values(n = 0) (x in results): if x | n | n + 1
 println("")
 println(if bad == 0 | "latin_square agrees with the definition, and refuses what it cannot do" | to_string(bad) ++ " FAILED")

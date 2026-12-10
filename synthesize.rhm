@@ -339,18 +339,41 @@ fun geometry_of(exp :: Experiment) :: Geom:
          stride_of ++ (for List (f in withins): 1))
 
 // Variable numbering. Lev atoms come first, then Comb atoms.
-fun numbering(geom :: Geom):
+// `families` is the list of [tag, size] pairs the requirements mention, as
+// `choice_families` returns it. Each family gets a contiguous block of
+// variables after the Lev and Comb ones, so the same Choice atom maps to the
+// same variable wherever it appears -- which is why they are allocated here,
+// once, rather than minted per requirement the way All's Tseitin variables
+// are.
+fun numbering(geom :: Geom, families :: List = []):
   let width = sum(geom.counts)
   let base:
     for List (fi in 0..geom.factors.length()):
       sum(geom.counts.take(fi))
   let c_offset = geom.n_trials * width
   let n_combos = geom.combos.length()
+  let ch_offset = c_offset + geom.n_trials * n_combos
+  // where each family's block starts, and how many variables it takes
+  let starts:
+    for List (k in 0..families.length()):
+      for values(acc = ch_offset) (m in 0..k): acc + families[m][1]
+  fun family_pos(tag):
+    for values(found = -1) (k in 0..families.length()):
+      if families[k][0] == tag | k | found
+  let n_choice:
+    for values(acc = 0) (p in families): acc + p[1]
   fun var_of(a):
     match a
     | Lev(i, fi, li): i * width + base[fi] + li + 1
     | Comb(i, j): c_offset + i * n_combos + j + 1
-  values(var_of, c_offset + geom.n_trials * n_combos, width, base)
+    | Choice(tag, index, size):
+        let k = family_pos(tag)
+        when k < 0
+        | error("numbering: choice family `" ++ to_string(tag)
+                  ++ "` was not allocated; it appears in a requirement that"
+                  ++ " `choice_families` did not see")
+        starts[k] + index + 1
+  values(var_of, ch_offset + n_choice, width, base)
 
 // The Comb variables are part of the encoding machinery, not a constraint:
 // these clauses say c(i,j) is true exactly when trial i holds combination j.
@@ -522,9 +545,26 @@ fun builtins(geom :: Geom, ~in_order: in_order = #false,
   | let crossed_outer = held ++ [outer_crossed(outer)]
     if in_order | crossed_outer ++ [sequential(outer)] | crossed_outer
 
+// Exactly one option of each choice family holds. Emitted here rather than
+// left to the constraint that uses it, so a family cannot be used without it.
+fun choice_onehots(families :: List) :: List:
+  for List (p in families):
+    let opts: for List (i in 0..p[1]): Choice(p[0], i, p[1])
+    exactly(1, opts)
+
+// The constraints that apply to a design: the ones every design gets, the
+// ones it declared in ~constraints, and the ones this call passed. Both
+// consumers go through this, so neither can forget a source -- which is what
+// happened to ~constraints until `tests/choice.rhm` noticed that a design
+// declaring one was not bound by it.
+fun constraints_of(geom :: Geom, exp, extra :: List) :: List:
+  builtins(geom, ~in_order: exp.in_order, ~design: exp.design,
+           ~cover: exp.cover, ~within: within_list(exp))
+    ++ exp.constraints
+    ++ extra
+
 fun all_reqs(geom :: Geom, exp, extra :: List) :: List:
-  let cs = builtins(geom, ~in_order: exp.in_order, ~design: exp.design,
-                    ~cover: exp.cover, ~within: within_list(exp)) ++ extra
+  let cs = constraints_of(geom, exp, extra)
   let nested:
     for List (c in cs):
       reqs_of(c, geom)
@@ -612,19 +652,45 @@ fun checker_for(geom :: Geom, seq :: List):
           let fi = idx[k]
           ok && seq[i][fi] == geom.factors[fi].levels[combo[k]]
 
+// `is_set`, extended so that a Choice atom reads its truth off one assignment
+// rather than off the sequence, which cannot settle it.
+fun with_choices(is_set, fams :: List, pick :: List):
+  fun (a):
+    match a
+    | Choice(tag, index, size):
+        let k:
+          for values(found = -1) (m in 0..fams.length()):
+            if fams[m][0] == tag | m | found
+        pick[k] == index
+    | ~else: is_set(a)
+
+fun reqs_hold(rs :: List, is_set) :: Boolean:
+  for values(o = #true) (r in rs): o && holds_in(r, is_set)
+
+// A constraint holds of a sequence when its requirements do. Where it uses
+// choice families the solver picked them, so the checker tries every
+// combination and accepts if one works -- bounded, because each family
+// declares its size. This is the one place the two consumers do different
+// work for the same declaration, and it is why Choice is the only atom a
+// finished sequence does not settle.
+fun constraint_holds(rs :: List, is_set) :: Boolean:
+  let fams = choice_families(rs)
+  if fams == []
+  | reqs_hold(rs, is_set)
+  | let sizes: for List (p in fams): p[1]
+    for values(found = #false) (pick in combinations(sizes)):
+      if found | found | reqs_hold(rs, with_choices(is_set, fams, pick))
+
 // Returns the names of the constraints the sequence violates ([] if sound).
 fun check_sequence(exp :: Experiment, seq :: List,
                    ~constraints: extra :: List = []) :: List:
   let geom = geometry_of(exp)
   let is_set = checker_for(geom, seq)
-  let cs = builtins(geom, ~in_order: exp.in_order, ~design: exp.design,
-                    ~cover: exp.cover, ~within: within_list(exp)) ++ extra
+  let cs = constraints_of(geom, exp, extra)
   let bad:
     for values(acc = []) (c in cs):
       let rs = reqs_of(c, geom)
-      let ok:
-        for values(o = #true) (r in rs): o && holds_in(r, is_set)
-      if ok | acc | List.add(acc, c.name)
+      if constraint_holds(rs, is_set) | acc | List.add(acc, c.name)
   bad
 
 // -------------------------------------------------------------- strategies
@@ -1049,17 +1115,52 @@ fun dep_index(names :: List, cs :: List, d) :: Int:
               ++ " is neither in ~design nor in ~continuous")
     names.length() + among
 
+// The last `w` values of column `col`, oldest first, or #false where the
+// window does not apply: before its start, off its stride, or reaching back
+// past the first trial. `done` holds the trials already filled in and `r` the
+// one being built, so offset 0 comes from `r`.
+fun window_values(done :: List, r :: List, i :: Int, col :: Int,
+                  w :: Int, stride :: Int, start :: Int):
+  cond
+  | i < start: #false
+  | (i - start) mod stride != 0: #false
+  | i - w + 1 < 0: #false
+  | ~else:
+      for List (k in (i - w + 1)..(i + 1)):
+        if k == i | r[col] | done[k][col]
+
+// What one dependency hands the sampler: this trial's value, or a window's
+// list of them.
+fun dep_slot(names :: List, cs :: List, done :: List, r :: List, i :: Int, d):
+  // a column that is not in the row yet belongs to a factor declared after
+  // this one, which is worth saying plainly rather than indexing past the end
+  fun column(f):
+    let j = dep_index(names, cs, f)
+    when j >= r.length()
+    | error("continuous factor: it reads `" ++ f.name
+              ++ "`, which is declared after it")
+    j
+  match d
+  | Win(f, w, stride, start):
+      window_values(done, r, i, column(f), w, stride, start)
+  | ~else: r[column(d)]
+
+// Trials are filled in order, because a window reads the ones before it.
 fun draw_into(seq :: List, names :: List, cs :: List) :: List:
-  for List (t in seq):
-    for values(row = t) (c in cs):
-      let vals:
-        for List (d in c.deps):
-          let i = dep_index(names, cs, d)
-          when i >= row.length()
-          | error("continuous factor `" ++ c.name ++ "`: it reads `"
-                    ++ d.name ++ "`, which is declared after it")
-          row[i]
-      row ++ [(c.draw)(vals)]
+  for values(done = []) (i in 0..seq.length()):
+    let row:
+      for values(r = seq[i]) (c in cs):
+        let vals:
+          for List (d in c.deps): dep_slot(names, cs, done, r, i, d)
+        // a dependency with no value on this trial -- a window that does not
+        // reach, or a factor inside its own preamble -- leaves this factor
+        // with none either, rather than inventing one
+        let missing:
+          for values(b = #false) (v in vals): b || v == #false
+        if missing
+        | r ++ [#false]
+        | r ++ [(c.draw)(vals)]
+    done ++ [row]
 
 fun fill_continuous(exp :: Experiment, seq :: List) :: List:
   let cs = continuous_list(exp)
@@ -1141,8 +1242,13 @@ fun synthesize_trials(exp :: Experiment,
                       ~tmp: tmp :: String = "/tmp/sp_r.cnf",
                       ~uniform_cap: uniform_cap :: Int = 20000) :: List:
   let geom = geometry_of(exp)
-  let (var_of, n_vars, width, base) = numbering(geom)
-  let reqs = all_reqs(geom, exp, extra)
+  // The requirements are built before the numbering, because they are what
+  // says which choice families exist and therefore how many variables the
+  // design needs.
+  let stated = all_reqs(geom, exp, extra)
+  let families = choice_families(stated)
+  let reqs = stated ++ choice_onehots(families)
+  let (var_of, n_vars, width, base) = numbering(geom, families)
   // The match is bound to a name rather than written inside a call: its `|`
   // clauses would each start a new group inside the parentheses, which is a
   // parse error, not a style matter.

@@ -9,7 +9,9 @@
 export:
   Factor
   Continuous
+  Win
   continuous
+  window
   uniform
   gaussian
   exponential
@@ -59,6 +61,31 @@ class DerivedLevel(name, arity, predicate)
 // sampler, in order. They may be discrete factors or earlier continuous ones.
 class Continuous(name, deps, draw)
 class Dist(deps, draw)
+
+// SweetPea's ContinuousFactorWindow: a dependency that hands over the last
+// `width` values of a continuous factor rather than just this trial's. The
+// slots arrive oldest first, which is the order a derived factor's `~width`
+// already uses -- SweetPea keys them by negative offset instead, 0 for the
+// current trial.
+//
+// A window yields nothing before `start`, off its stride, or where it would
+// reach back past the first trial, and a continuous factor that reads it has
+// no value on those trials.
+class Win(factor, width, stride, start)
+
+fun window(f :: Continuous, width :: Int,
+           ~stride: stride :: Int = 1,
+           ~start: start = #false) :: Win:
+  when width < 1
+  | error("window: width must be at least 1, not " ++ to_string(width))
+  when stride < 1
+  | error("window: stride must be at least 1, not " ++ to_string(stride))
+  let s = if start | start | width - 1
+  when s < width - 1
+  | error("window: ~start " ++ to_string(s) ++ " is before trial "
+            ++ to_string(width - 1) ++ ", the earliest where a window of"
+            ++ " width " ++ to_string(width) ++ " fits")
+  Win(f, width, stride, s)
 
 fun continuous(name :: String, d :: Dist) :: Continuous:
   Continuous(name, d.deps, d.draw)

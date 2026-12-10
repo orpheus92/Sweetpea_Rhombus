@@ -166,6 +166,28 @@
 }
 
 @doc(
+  class Win(factor, width, stride, start)
+  fun window(f :: Continuous, width :: Int,
+             ~stride: stride :: Int = 1,
+             ~start: start = #false) :: Win
+){
+
+ SweetPea's @tt{ContinuousFactorWindow}: a dependency that hands over the last
+ @rhombus(width) values of a continuous factor rather than only this trial's.
+ The slots arrive as a list, oldest first --- SweetPea keys them by negative
+ offset instead, with 0 for the current trial.
+
+ @rhombus(~start) defaults to @rhombus(width - 1), the earliest trial at which
+ the window fits, and an earlier one is refused. A window yields nothing before
+ its start, off its stride, or where it would reach back past the first trial,
+ and a continuous factor reading it then has no value on that trial either ---
+ an empty cell when printed, an empty field in CSV.
+
+ Only a continuous factor can be windowed, as in SweetPea.
+
+}
+
+@doc(
   fun uniform(lo :: Real, hi :: Real) :: Dist
   fun gaussian(mean :: Real, sigma :: Real) :: Dist
   fun exponential(rate :: Real) :: Dist

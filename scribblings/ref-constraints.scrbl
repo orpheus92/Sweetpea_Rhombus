@@ -34,6 +34,7 @@ treats a derived factor as an ordinary one.
 @doc(
   class Lev(trial, factor, level)
   class Comb(trial, combo)
+  class Choice(tag, index, size)
   class Not(atom)
   class All(atoms)
 ){
@@ -43,9 +44,30 @@ treats a derived factor as an ordinary one.
  combination; all the indices are into the geometry. Atoms are literals, so
  @rhombus(Not) is free.
 
+ @rhombus(Choice) is an atom that says nothing about the sequence: it is an
+ auxiliary variable for a constraint that has a choice to make which the
+ sequence does not record. @rhombus(tag) names the family, @rhombus(size) is
+ how many options it has, and @rhombus(index) selects one of them. Exactly one
+ index of a family holds; the encoder adds that requirement itself, and the
+ checker searches the @rhombus(size) options. @rhombus(latin_square) uses one
+ to let the solver pick where the rotation cycle starts.
+
  @rhombus(All) is the conjunction of several atoms usable @italic{as one atom}:
  Tseitin-encoded in both directions by the encoder, evaluated directly by the
  checker.
+
+}
+
+@doc(
+  fun choice_families(reqs :: List) :: List
+){
+
+ The @rhombus(Choice) families a list of requirements mentions, as
+ @rhombus([tag, size]) pairs in the order they first appear --- reading inside
+ @rhombus(Not) and @rhombus(All). Both consumers call it, the encoder to
+ allocate the variables and add the one-hot requirement and the checker to know
+ what to search over, so a constraint that invents a family does not have to
+ tell either of them about it.
 
 }
 
@@ -61,18 +83,25 @@ treats a derived factor as an ordinary one.
 }
 
 @doc(
-  class Geom(n_trials, factors, counts, combos, cross_idx, seg_len, sustain,
-             preamble, stride)
+  class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of,
+             cross_pres, seg_len, sustain, preamble, stride)
 ){
 
  The shape of a design, with every level already reduced to a value.
- @rhombus(counts) is the level count per factor; @rhombus(combos) the crossed
- combinations that can occur, each a list of level indices parallel to
- @rhombus(cross_idx); @rhombus(seg_len) the trials per segment, equal to
- @rhombus(n_trials) without @rhombus(~within); @rhombus(sustain) the factors
- held constant across a segment; and @rhombus(preamble) and @rhombus(stride)
- say, per factor, the first trial of a segment it has a level on and how often
- after that.
+ @rhombus(counts) is the level count per factor; @rhombus(seg_len) the trials
+ per segment, equal to @rhombus(n_trials) without @rhombus(~within);
+ @rhombus(sustain) the factors held constant across a segment; and
+ @rhombus(preamble) and @rhombus(stride) say, per factor, the first trial of a
+ segment it has a level on and how often after that.
+
+ @rhombus(combos) holds the crossed combinations that can occur, each a list of
+ level indices. With more than one crossing they are all concatenated into that
+ one list, and three parallel lists say how to read it:
+ @rhombus(cross_idxs) gives the factors of each crossing, @rhombus(cross_of)
+ says for each combination which crossing it belongs to, and
+ @rhombus(cross_pres) the first trial each crossing is present on. A single
+ crossing is the case where @rhombus(cross_idxs) has one element, so nothing
+ downstream needs to distinguish the two.
 
 }
 
@@ -244,11 +273,14 @@ treats a derived factor as an ordinary one.
   fun latin_square(fs) :: Constraint
 ){
 
- @rhombus(fs) is a two-element list. The sequence is read as rows as long as
- the factor with more levels; every row holds every level of both factors; the
- second factor follows the first by an offset constant within a row; and
- consecutive rows step that offset down by one. The shorter level count must
- divide the longer. Three or more factors are refused rather than approximated.
+ @rhombus(fs) is a list of at least two factors. The sequence is read as rows
+ as long as the factor with the most levels, and every row holds every level of
+ every factor. One factor is the main one --- the last with the most levels ---
+ and its levels are a permutation within a row; every other factor follows it
+ by a rotation that is constant within a row. Consecutive rows step the vector
+ of rotations like an odometer, from a starting point the solver picks through a
+ @rhombus(Choice) family. Each level count must divide the longest, and the
+ trial count must be a whole number of rows; both are errors if not.
 
 }
 

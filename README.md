@@ -34,26 +34,30 @@ tool for generating experiments used in studies.
 
 ## Documentation
 
-The full documentation lives in [`docs/`](docs/), split the way SweetPea
-Python's is:
+The full documentation lives in [`scribblings/`](scribblings/), written in
+Scribble — the documentation language Racket and Rhombus use themselves, so the
+examples are checked against the real bindings rather than copied into prose.
+It is split the way SweetPea Python's is:
 
 - **Guide** — installation, the notation, crossings, derived factors, nesting,
   constraints, sampling strategies, and checking a sequence.
-- **API reference** — every exported form and function in `sweetpea.rhm`,
+- **Reference** — every exported form and function in `sweetpea.rhm`,
   `constraints.rhm` and `synthesize.rhm`, plus the internals worth knowing.
 
 To build it:
 
-    pip install sphinx sphinx_rtd_theme
-    cd docs && make html
-    open _build/html/index.html
+    scribble --htmls scribblings/sweetpea.scrbl
+    open sweetpea/index.html
+
+`scribble --pdf` and `--latex` work from the same source.
 
 ## Quick start
 
 Racket 9.3 or later, `raco pkg install --auto rhombus`, and a SAT solver
 (`brew install cryptominisat`). Full instructions, including the macOS
-Homebrew checksum problem and why conda's Racket will not work, are in
-[`docs/_source/guide/installation.rst`](docs/_source/guide/installation.rst).
+Homebrew checksum problem and why conda's Racket will not work, are in the
+Installation section of the guide,
+[`scribblings/sweetpea.scrbl`](scribblings/sweetpea.scrbl).
 
     git clone https://github.com/orpheus92/Sweetpea_Rhombus.git
     cd Sweetpea_Rhombus
@@ -101,9 +105,9 @@ in the guide under *Running everything*.
     sweetpea.rhm      the notation: factor, experiment, derived levels
     constraints.rhm   the requirement vocabulary and the constraints
     synthesize.rhm    geometry, encoding, solving, decoding, sampling, printing
-    examples/         20 runnable designs
-    tests/            18 test modules plus 8 must-fail designs
-    docs/             the Sphinx documentation tree
+    examples/         24 runnable designs
+    tests/            23 test modules plus 8 must-fail designs
+    scribblings/      the guide and reference, in Scribble
 
 ## License
 

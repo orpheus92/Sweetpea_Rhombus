@@ -97,3 +97,57 @@ let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10]
 let bad: for values(n = 0) (x in results): if x | n | n + 1
 println("")
 println(if bad == 0 | "continuous factors are drawn, not solved" | to_string(bad) ++ " FAILED")
+
+// ---------------------------------------------- ContinuousFactorWindow
+// A continuous factor may read earlier trials of another, which is
+// SweetPea's ContinuousFactorWindow. The slots arrive oldest first, and a
+// trial the window cannot reach leaves the factor with no value at all.
+println("")
+
+def rt2 = continuous("rt2", uniform(0.0, 1.0))
+// the mean of this trial's rt2 and the one before it
+def smoothed = continuous("smoothed",
+                          custom([window(rt2, 2)],
+                                 fun (w): (w[0] + w[1]) / 2.0))
+// every other trial, from trial 1
+def every_other = continuous("every_other",
+                             custom([window(rt2, 2, ~stride: 2)],
+                                    fun (w): w[1] - w[0]))
+
+experiment win_plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~continuous: [rt2, smoothed, every_other]
+
+let wtrials = synthesize_trials(win_plan, 1, ~strategy: #'iterate, ~solver: S)[0]
+let col_rt2: for List (t in wtrials): t[2]
+let col_sm: for List (t in wtrials): t[3]
+let col_eo: for List (t in wtrials): t[4]
+
+// trial 0 cannot reach back, so the window yields nothing there
+let w1 = col_sm[0] == #false
+report("a window has no value on the first trial", w1)
+
+// and from trial 1 on it is the mean of this value and the last
+let w2:
+  for values(ok = #true) (i in 1..wtrials.length()):
+    ok && col_sm[i] == (col_rt2[i - 1] + col_rt2[i]) / 2.0
+report("window(rt2, 2) hands over the previous value then this one", w2)
+
+// a stride of 2 scores trials 1 and 3 only
+let w3 = col_eo[0] == #false && col_eo[1] != #false
+           && col_eo[2] == #false && col_eo[3] != #false
+report("~stride: 2 scores every other trial: "
+         ++ to_string(for List (v in col_eo): (if v == #false | "-" | "x")), w3)
+
+// the printed table and the CSV leave those cells empty
+let wtext = trials_to_csv(win_plan, wtrials)
+let first_row = String.split(wtext, "\n")[1]
+let w4 = first_row.contains(",,") || first_row.contains("0,")
+report("an unreachable window writes an empty CSV field: " ++ to_string(first_row),
+       w4)
+
+let wresults = [w1, w2, w3, w4]
+let wbad: for values(n = 0) (x in wresults): if x | n | n + 1
+println("")
+println(if wbad == 0 | "continuous windows reach back a trial at a time" | to_string(wbad) ++ " FAILED")

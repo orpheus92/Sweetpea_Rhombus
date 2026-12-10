@@ -23,6 +23,8 @@ export:
   Comb
   Not
   All
+  Choice
+  choice_families
   Req
   Geom
   has_level
@@ -57,6 +59,20 @@ class Comb(trial, combo)
 // A negated atom. Atoms are literals, so a requirement can say things like
 // "at most one of (a, not b)", which is the clause (not a or b) -- an
 // implication. Needed for sustain: a factor held constant over a segment.
+// An auxiliary choice the solver makes and the checker searches for: one
+// index of `size` is true, and which one is not read off the sequence. This
+// is the one atom whose truth a finished sequence does not settle.
+//
+// SweetPea needs the same thing -- its LatinSquare allocates one-hot `shifts`
+// variables and its checker compensates with `any(... for shift in ...)`.
+// Here it is part of the vocabulary instead of bespoke code in one
+// constraint, so both consumers still come from the one declaration: the
+// encoder lets the solver pick, and `check_sequence` enumerates the domain.
+//
+// The domain is declared, so the checker's search is bounded. A constraint
+// that uses several families costs the product of their sizes.
+class Choice(tag, index, size)
+
 class Not(atom)
 // The conjunction of its atoms, used as a single literal. Needed to say
 // "some trial realizes this whole combination", which is a disjunction of
@@ -144,6 +160,33 @@ fun lit_var(a, var_of):
   match a
   | Not(inner): - var_of(inner)
   | ~else: var_of(a)
+
+// Every atom inside a requirement, flattened through Not and All.
+fun flat_atoms(a) :: List:
+  match a
+  | Not(inner): flat_atoms(inner)
+  | All(inner):
+      let nested: for List (x in inner): flat_atoms(x)
+      List.append(& nested)
+  | ~else: [a]
+
+// The Choice families a list of requirements mentions, as [tag, size] pairs,
+// in the order they first appear. Both consumers need this: the encoder to
+// allocate variables and add the one-hot requirement, the checker to know
+// what to search over.
+fun choice_families(reqs :: List) :: List:
+  let nested:
+    for List (r in reqs):
+      let per: for List (a in r.atoms): flat_atoms(a)
+      List.append(& per)
+  let all_atoms = List.append(& nested)
+  for values(acc = []) (a in all_atoms):
+    match a
+    | Choice(tag, index, size):
+        let seen:
+          for values(b = #false) (p in acc): b || p[0] == tag
+        if seen | acc | List.add(acc, [tag, size])
+    | ~else: acc
 
 fun lit_true(a, is_set):
   match a
@@ -272,6 +315,15 @@ fun atom_fault(geom, a):
       | j < 0 || j >= geom.combos.length():
           "combination " ++ to_string(j) ++ " of "
             ++ to_string(geom.combos.length())
+      | ~else: #false
+  | Choice(tag, index, size):
+      cond
+      | size < 1:
+          "a choice family of size " ++ to_string(size) ++ "; it needs at"
+            ++ " least one option"
+      | index < 0 || index >= size:
+          "choice " ++ to_string(index) ++ " of family `" ++ to_string(tag)
+            ++ "`, which has " ++ to_string(size) ++ " options"
       | ~else: #false
   | ~else: "an atom of an unknown kind, " ++ to_string(a)
 
@@ -665,23 +717,11 @@ constraint sequential(fs) ~given geom:
 
 // Given factor a and b at the reference trial i0, trial i must pair its
 // own a-level with the b-level that keeps the offset (plus `bump`).
-fun offset_tie(i0, i, a_fi, b_fi, n_a, n_b, bump):
-  let nested:
-    for List (a0 in 0..n_a):
-      let inner:
-        for List (b0 in 0..n_b):
-          for List (a in 0..n_a):
-            let want = (a + b0 - a0 + bump + n_a * n_b + n_b) mod n_b
-            at_least(1, [Not(Lev(i0, a_fi, a0)),
-                         Not(Lev(i0, b_fi, b0)),
-                         Not(Lev(i, a_fi, a)),
-                         Lev(i, b_fi, want)])
-      List.append(& inner)
-  List.append(& nested)
-
 // Each level of this factor appears the same number of times in each row:
 // once when it has as many levels as the row is long, and row/levels times
 // when it has fewer -- which is how a shorter factor fills a longer row.
+// For the main factor the share is 1, which is also what makes its levels a
+// permutation within the row.
 fun row_shares(fi, n_levels, n, rows):
   let share = n div n_levels
   let nested:
@@ -693,46 +733,115 @@ fun row_shares(fi, n_levels, n, rows):
         exactly(share, atoms)
   List.append(& nested)
 
+fun put_at(lst :: List, k :: Int, v) :: List:
+  for List (m in 0..lst.length()): if m == k | v | lst[m]
+
+// Every rotation the odometer visits before it repeats, in order. One entry
+// per factor; the main factor's stays 0, and the others count up with the
+// LAST of them least significant -- which is how SweetPea steps them.
+// The cycle is as long as the product of the other factors' level counts,
+// and that is how many rows a whole pattern takes.
+fun rotation_cycle(ns :: List, main_k :: Int) :: List:
+  let digits:
+    for values(acc = []) (k in 0..ns.length()):
+      if k == main_k | acc | List.add(acc, k)
+  let sizes: for List (k in digits): ns[k]
+  let total: for values(p = 1) (n in sizes): p * n
+  let zero: for List (k in 0..ns.length()): 0
+  for List (c in 0..total):
+    for values(v = zero) (j in 0..digits.length()):
+      // the place value of digit j, counting the last as least significant
+      let place:
+        for values(p = 1) (m in (j + 1)..digits.length()): p * sizes[m]
+      put_at(v, digits[j], (c div place) mod sizes[j])
+
+// One row's worth of the pattern, under one rotation vector: whichever level
+// the main factor takes in a trial fixes every other factor's, each by its
+// own rotation. The main factor's own clause would be a tautology, so it is
+// left out.
+fun row_pattern(idxs :: List, ns :: List, main_k :: Int, diag :: Int,
+                row_start :: Int, rot :: List, tag, sh :: Int,
+                n_cycle :: Int) :: List:
+  let nested:
+    for List (c in 0..diag):
+      let t = row_start + c
+      let per_level:
+        for List (p in 0..diag):
+          let per_factor:
+            for values(acc = []) (k in 0..idxs.length()):
+              if k == main_k
+              | acc
+              | let want = (p + rot[k]) mod ns[k]
+                List.add(acc, at_least(1, [Not(Choice(tag, sh, n_cycle)),
+                                           Not(Lev(t, idxs[main_k], p)),
+                                           Lev(t, idxs[k], want)]))
+          per_factor
+      List.append(& per_level)
+  List.append(& nested)
+
+// SweetPea's LatinSquare, for any number of factors.
+//
+// The row is as long as the factor with the most levels -- its diagonal
+// length -- and that factor drives the pattern: its level in a trial fixes
+// every other factor's by that factor's own rotation. Rows step the vector of
+// rotations like an odometer, so a whole pattern takes as many rows as the
+// product of the other factors' level counts.
+//
+// Where the cycle starts is left to the solver, which is what the Choice
+// family is for. With two factors the start does not matter -- the odometer
+// has one digit, so consecutive rows differ by one wherever it begins -- but
+// with three or more the digits carry, and the difference between two rows
+// depends on where the cycle started. That is why this needs an auxiliary
+// the solver picks and the checker searches, and why it could not be written
+// before `Choice` existed.
 constraint latin_square(fs) ~given geom:
-  when fs.length() != 2
-  | error("latin_square: this encoding takes two factors, got "
-            ++ to_string(fs.length())
-            ++ "; SweetPea generalizes by giving each factor other than the"
-            ++ " longest its own rotation and stepping the vector of them"
-            ++ " like an odometer, which is not implemented here")
-  // The row is as long as the factor with the most levels -- SweetPea calls
-  // that the diagonal length -- and that factor drives the pattern.
-  let f0 = index_of_factor(geom, fs[0])
-  let f1 = index_of_factor(geom, fs[1])
-  let (a_fi, b_fi):
-    if geom.counts[f0] >= geom.counts[f1] | values(f0, f1) | values(f1, f0)
-  let n = geom.counts[a_fi]
-  let n_b = geom.counts[b_fi]
-  when n mod n_b != 0
-  | error("latin_square: `" ++ geom.factors[a_fi].name ++ "` has "
-            ++ to_string(n) ++ " levels and `" ++ geom.factors[b_fi].name
-            ++ "` has " ++ to_string(n_b)
-            ++ "; the shorter must divide the longer, so that each of its"
-            ++ " levels fills the same share of a row")
-  when geom.n_trials mod n != 0
+  when fs.length() < 2
+  | error("latin_square: it takes at least two factors, got "
+            ++ to_string(fs.length()))
+  let idxs: for List (f in fs): index_of_factor(geom, f)
+  let ns: for List (fi in idxs): geom.counts[fi]
+  let diag:
+    for values(m = 0) (n in ns): if n > m | n | m
+  // the LAST factor with the most levels drives the pattern, as SweetPea
+  // picks it
+  let main_k:
+    for values(found = 0) (k in 0..ns.length()):
+      if ns[k] == diag | k | found
+  for (k in 0..ns.length()):
+    when diag mod ns[k] != 0
+    | error("latin_square: `" ++ geom.factors[idxs[k]].name ++ "` has "
+              ++ to_string(ns[k]) ++ " levels and the row is "
+              ++ to_string(diag)
+              ++ " long; the shorter must divide the longer, so that each of"
+              ++ " its levels fills the same share of a row")
+  when geom.n_trials mod diag != 0
   | error("latin_square: " ++ to_string(geom.n_trials)
-            ++ " trials is not a whole number of rows of " ++ to_string(n))
-  let rows = geom.n_trials / n
-  let perms = row_shares(a_fi, n, n, rows) ++ row_shares(b_fi, n_b, n, rows)
-  let within_rows:
+            ++ " trials is not a whole number of rows of " ++ to_string(diag))
+  let rows = geom.n_trials / diag
+  let cycle = rotation_cycle(ns, main_k)
+  let n_cycle = cycle.length()
+  // one family per set of factors, so two squares over different factors do
+  // not share a start
+  let tag:
+    for values(acc = "latin_square") (f in fs): acc ++ ":" ++ f.name
+  let perms:
     let nested:
-      for List (r in 0..rows):
-        let nested2:
-          for List (c in 1..n):
-            offset_tie(r * n, r * n + c, a_fi, b_fi, n, n_b, 0)
-        List.append(& nested2)
+      for List (k in 0..idxs.length()):
+        row_shares(idxs[k], ns[k], diag, rows)
     List.append(& nested)
-  let across_rows:
+  // not `pattern`: that names a meta form in rhombus/and_meta, so a local
+  // binding of it is read as the form rather than as a name
+  let tied:
     let nested:
-      for List (r in 0..(rows - 1)):
-        offset_tie(r * n, (r + 1) * n, a_fi, b_fi, n, n_b, -1)
+      for List (sh in 0..n_cycle):
+        let per_row:
+          for List (r in 0..rows):
+            let rot = cycle[(r + sh) mod n_cycle]
+            row_pattern(idxs, ns, main_k, diag, r * diag, rot, tag, sh,
+                        n_cycle)
+        List.append(& per_row)
     List.append(& nested)
-  perms ++ within_rows ++ across_rows
+  perms ++ tied
 
 constraint exactly_k(k, f, lvl) ~given geom:
   when k < 0

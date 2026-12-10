@@ -315,8 +315,25 @@ a list of factors and a function over the values they hold in that trial:
                                  fun (t, i): if t == "go" | 10.0 * i | 0.0))
 )
 
-These are SweetPea's @tt{ContinuousFactor} and its five @tt{Distribution}
-classes. SweetPea keeps them out of the solver entirely --- they are drawn
+A continuous factor may also read @italic{earlier} trials, which is
+SweetPea's @tt{ContinuousFactorWindow}:
+
+@rhombusblock(
+  def rt = continuous("rt", uniform(0.2, 1.0))
+  def slowing = continuous("slowing",
+                           custom([window(rt, 2)],
+                                  fun (w): w[1] - w[0]))
+)
+
+@rhombus(window(rt, 2)) hands the sampler the last two values of
+@rhombus(rt), oldest first --- the order @rhombus(~width) already uses on a
+derived factor. It takes @rhombus(~stride) and @rhombus(~start) as well. A
+trial the window cannot reach, because it is too early or off the stride,
+leaves the factor with no value there at all, the same way a derived window
+factor has none inside its preamble.
+
+These are SweetPea's @tt{ContinuousFactor}, its @tt{ContinuousFactorWindow}
+and its five @tt{Distribution} classes. SweetPea keeps them out of the solver entirely --- they are drawn
 after the discrete sequence exists --- and so does this. They are never
 crossed, never constrained, and never given a variable.
 
@@ -410,7 +427,7 @@ The rest are written by hand:
   @item{@rhombus(exactly_k(k, f, level)) --- exactly @italic{k} trials carry
         this level.}
   @item{@rhombus(latin_square([f, g])) --- Latin square counterbalancing over
-        two factors.}
+        any number of factors.}
   @item{@rhombus(within_each(c)) --- any constraint, inside each segment only.}
 )
 
@@ -458,10 +475,38 @@ and @rhombus(latin_square) says so. Parity was checked the same way: four
 4-against-2 squares from this encoder were accepted by SweetPea, and three of
 its own are accepted here and kept as fixtures.
 
-Two factors only. SweetPea generalizes to more by giving every factor except
-the longest its own rotation and stepping the vector of rotations like an
-odometer, so the cycle is as long as the product of the other factors' level
-counts. @rhombus(latin_square) refuses three or more rather than pretending.
+@subsubsection{More than two factors}
+
+SweetPea generalizes beyond two factors by giving every factor except the
+@deftech{main} one its own rotation, and stepping the vector of rotations like
+an odometer with the last non-main factor least significant --- so the cycle is
+as long as the product of the other factors' level counts. The main factor is
+the @italic{last} factor with the most levels. Within a row its levels are a
+permutation, and a trial whose main level sits at position @tt{p} takes level
+@tt{(p + rot[k]) mod n[k]} of every other factor @tt{k}.
+
+With two factors the odometer has a single digit, so consecutive rows differ by
+one wherever the cycle begins, and where it begins can stay implicit. With
+three or more the digits carry: which row may follow which depends on where the
+cycle started. So the start has to become something the solver picks and the
+checker searches over, and that is what @rhombus(Choice) is for --- a family of
+auxiliary one-hot variables added to the requirement vocabulary for exactly
+this purpose. The encoder allocates one variable per possible start and
+requires that exactly one hold; the checker tries each start in turn. Both read
+the family out of the requirements themselves, with @rhombus(choice_families),
+so neither can disagree with the other about how many starts there are. This
+constraint could not be written at all before @rhombus(Choice) existed, which
+is why it refused three factors for as long as it did.
+
+The rule is not documented in SweetPea either, so it was taken from its source
+and then confirmed by running it. For three two-level factors it reports a
+diagonal length of 2, a main index of 2, and the rotation cycle
+@tt{[[0,0,0], [0,1,0], [1,0,0], [1,1,0]]}; the cycle computed here reproduces
+that exactly, as it does @tt{[[0,0], [1,0], [2,0]]} for two three-level factors
+and @tt{[[0,0], [0,1]]} for four levels against two. Three sequences SweetPea
+generated for the three-factor design are kept as fixtures in
+@tt{tests/latin_square.rhm}, alongside the two-factor and 4-against-2 ones, so
+every case is retested on each run without SweetPea installed.
 
 @subsection{Arguments that are checked}
 

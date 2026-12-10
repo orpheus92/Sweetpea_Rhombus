@@ -1,0 +1,133 @@
+#lang rhombus
+// `Choice`: an auxiliary the solver picks and the checker searches for.
+//
+// Every other atom is settled by a finished sequence -- `Lev` and `Comb` are
+// read straight off it. A Choice is not: it stands for a decision the encoder
+// hands to the solver, so the checker enumerates the family's declared domain
+// and accepts if any option works. That keeps the single declaration: both
+// consumers still come from one `constraint`, they just do different work.
+//
+// SweetPea needs the same mechanism for LatinSquare, where it is bespoke code
+// inside that one constraint.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+factor color: ["red", "blue"]
+factor size:  ["small", "large"]
+
+// One level of `f`, the same in every trial -- but which one is left open.
+// Written as: for each level li, picking option li forces every trial to li.
+constraint all_one_level(f) ~given geom:
+  let fi = index_of_factor(geom, f)
+  let n = geom.counts[fi]
+  let nested:
+    for List (li in 0..n):
+      for List (i in 0..geom.n_trials):
+        at_least(1, [Not(Choice("one_level", li, n)), Lev(i, fi, li)])
+  List.append(& nested)
+
+// colour is in the design but not the crossing, so it is free to be pinned
+experiment plan:
+  ~design: [color, size]
+  ~cross: [size]
+  ~min_trials: 3
+  ~constraints: [all_one_level(color)]
+
+// ============================ 1. the family is found and sized
+let geom = geometry_of(plan)
+let fams = choice_families(reqs_of(all_one_level(color), geom))
+let r1 = fams == [["one_level", 2]]
+report("the family is discovered from the requirements: " ++ to_string(fams), r1)
+
+// ============================ 2. the solver picks one
+let got = synthesize_trials(plan, 20, ~strategy: #'iterate, ~solver: S)
+fun constant_colour(s):
+  for values(ok = #true) (t in s): ok && t[0] == s[0][0]
+let all_constant:
+  for values(ok = #true) (s in got): ok && constant_colour(s)
+let r2 = got.length() > 0 && all_constant
+report("every sequence holds one colour throughout ("
+         ++ to_string(got.length()) ++ " sequences)", r2)
+
+// both options are reachable: the choice really is the solver's
+let reds:
+  for values(n = 0) (s in got): if s[0][0] == "red" | n + 1 | n
+let r3 = reds > 0 && reds < got.length()
+report("both options occur across the sequences: " ++ to_string(reds)
+         ++ " red, " ++ to_string(got.length() - reds) ++ " blue", r3)
+
+// ============================ 3. the checker agrees, by searching
+let checked:
+  for values(ok = #true) (s in got): ok && check_sequence(plan, s) == []
+report("the checker accepts what the solver produced", checked)
+
+// and rejects a mixed sequence, which no option of the family can explain
+let mixed = [["red", "small"], ["blue", "large"], ["red", "small"]]
+let r4 = check_sequence(plan, mixed) == ["all_one_level"]
+report("a mixed sequence is rejected, naming the constraint: "
+         ++ to_string(check_sequence(plan, mixed)), r4)
+
+// ============================ 4. a hand count
+// 3 trials over a crossing of 2 combinations. Each combination's share is
+// the floor and ceiling of 3/2, so the counts are (2,1) OR (1,2) -- both
+// splits are allowed, which is the part easy to miss. That is 3 orderings of
+// {small, small, large} plus 3 of {small, large, large} = 6 size orderings,
+// times 2 colours = 12.
+//
+// The first version of this check said 6, having counted only one split. The
+// code was right and the hand count wrong, which is the whole reason these
+// tests count by hand rather than compare the solver against the checker.
+let sizes_seen:
+  for values(acc = []) (s in got):
+    let col: for List (t in s): t[1]
+    if acc.contains(col) | acc | List.add(acc, col)
+let r5 = got.length() == 12 && sizes_seen.length() == 6
+report("hand count: 6 size orderings x 2 colours = 12, got "
+         ++ to_string(got.length()) ++ " over "
+         ++ to_string(sizes_seen.length()) ++ " distinct size columns", r5)
+
+// ============================ 5. the rest of the suite is untouched
+// A constraint using no family must take the direct path, not the search.
+let plain = check_sequence(plan, got[0], ~constraints: [no_repeats(size)])
+let r6 = plain == [] || plain == ["no_repeats"]
+report("a constraint with no family still checks directly", r6)
+
+// ============================ 6. a constraint DECLARED in the experiment
+// This is the regression that this file caught. `~constraints:` on an
+// experiment was collected by neither the solver nor the checker: the clause
+// parsed, the guide documented it, and nothing enforced it. Every other test
+// passed its constraints through `synthesize_trials` instead, so nothing
+// noticed -- and because both consumers ignored it equally, the
+// declared-once property did not help. One declaration protects the two
+// consumers from disagreeing; it cannot protect a requirement that is never
+// collected.
+experiment declared:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~constraints: [no_repeats(size)]
+
+let d_got = synthesize_trials(declared, 50, ~strategy: #'iterate, ~solver: S)
+let d_alt:
+  for values(ok = #true) (s in d_got):
+    for values(o = ok) (i in 1..s.length()): o && s[i][1] != s[i - 1][1]
+let d_bad = [["red", "small"], ["blue", "small"],
+             ["red", "large"], ["blue", "large"]]
+let r7 = d_got.length() > 0 && d_alt
+           && check_sequence(declared, d_bad) == ["no_repeats"]
+report("a constraint declared in ~constraints binds both the solver and the"
+         ++ " checker", r7)
+when !r7
+| println("          sequences: " ++ to_string(d_got.length())
+            ++ ", all alternating: " ++ to_string(d_alt)
+            ++ ", checker on a repeat: "
+            ++ to_string(check_sequence(declared, d_bad)))
+
+let results = [r1, r2, r3, checked, r4, r5, r6, r7]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0 | "the solver picks, the checker searches" | to_string(bad) ++ " FAILED")
