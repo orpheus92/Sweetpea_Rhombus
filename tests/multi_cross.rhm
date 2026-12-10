@@ -107,19 +107,169 @@ let alt:
 let r7 = cons.length() > 0 && alt
 report("a constraint applies across several crossings unchanged", r7)
 
-// ============================ 6. #'random is refused, by name
+// ============================ 6. #'random handles several crossings
+// The proposal lays out the first crossing and leaves the second to
+// rejection. Correct, and on this design cheap: about one proposal in four
+// conforms.
+let drawn = synthesize_trials(two, 20, ~strategy: #'random)
+let drawn_ok:
+  for values(ok = #true) (s in drawn):
+    ok && balanced(s, 0, 1) && balanced(s, 0, 2) && check_sequence(two, s) == []
+let distinct:
+  for values(acc = []) (s in drawn): if acc.contains(s) | acc | List.add(acc, s)
+let r8 = drawn.length() == 20 && drawn_ok && distinct.length() > 1
+report("#'random balances both crossings: " ++ to_string(drawn.length())
+         ++ " draws, " ++ to_string(distinct.length()) ++ " distinct", r8)
+
+// ============================ 7. crossings must share a preamble by default
+// SweetPea's AlignmentMode.EQUAL_PREAMBLE. A transition factor in one
+// crossing and not the other gives them different preambles.
+factor repetition(color) ~width 2:
+  [derived same(prev, now): prev == now,
+   derived switch(prev, now): prev != now]
+experiment misaligned:
+  ~design: [color, size, task, repetition]
+  ~cross: [[color, repetition], [color, task]]
 fun caught(thunk):
   try:
     thunk()
     #false
     ~catch e: Exn.message(e)
-let msg = caught(fun (): synthesize_trials(two, 1, ~strategy: #'random))
-let r8 = msg && to_string(msg).contains("one crossing")
-report("#'random refuses several crossings rather than hanging", r8)
-when !r8
+let msg = caught(fun (): geometry_of(misaligned))
+let r9 = msg && to_string(msg).contains("preamble")
+report("by default, crossings with different preambles are refused", r9)
+when !r9
 | println("          got " ++ (if msg | to_string(msg) | "no error"))
 
-let results = [r1, r2, r3, r4, checked, r5, r6, r7, r8]
+// ============================ 8. #'post_preamble accepts them
+// Every crossing waits for the longest preamble, so both cover trials 1..4
+// of a 5-trial block.
+experiment post_pre:
+  ~design: [color, size, task, repetition]
+  ~cross: [[color, repetition], [color, task]]
+  ~alignment: #'post_preamble
+let gp = geometry_of(post_pre)
+let gotp = synthesize_trials(post_pre, 5, ~strategy: #'iterate, ~solver: S)
+let p_ok:
+  for values(ok = #true) (s in gotp): ok && check_sequence(post_pre, s) == []
+let r10 = gp.n_trials == 5 && gp.cross_pres == [1, 1] && gotp.length() > 0 && p_ok
+report("~alignment: #'post_preamble starts both after the longest preamble: "
+         ++ to_string(gp.n_trials) ++ " trials, starts "
+         ++ to_string(gp.cross_pres), r10)
+
+// ============================ 9. #'parallel_start lets each begin at its own
+// Here the larger crossing has no preamble and the smaller one does, so
+// counting from trial 0 gives a shorter block than waiting for the longest
+// preamble would: max(4 + 0, 2 + 1) = 4 rather than 4 + 1.
+experiment par:
+  ~design: [color, size, repetition]
+  ~cross: [[color, size], [repetition]]
+  ~mode: #'weight
+  ~alignment: #'parallel_start
+let ga = geometry_of(par)
+let gota = synthesize_trials(par, 5, ~strategy: #'iterate, ~solver: S)
+let a_ok:
+  for values(ok = #true) (s in gota): ok && check_sequence(par, s) == []
+let r11 = ga.n_trials == 4 && ga.cross_pres == [0, 1] && gota.length() > 0 && a_ok
+report("~alignment: #'parallel_start counts from trial 0: "
+         ++ to_string(ga.n_trials) ++ " trials, starts "
+         ++ to_string(ga.cross_pres), r11)
+
+// ============================ 10. weights inside a crossing, against SweetPea
+// `crossed` states each combination's share as a count between two bounds:
+// floor and ceiling of (trials x its weight) / the crossing's span. SweetPea
+// states the same thing differently -- it chunks the trials into blocks of
+// `span x crossing_weight` and emits EQ on whole blocks, LT on a trailing
+// partial one. Whether the two admit the same sequences was open.
+//
+// Settled by running SweetPea itself. Its RandomGen needs no SAT solver, so
+// this design was put through it directly:
+//
+//     f1   = Factor("f1", ["A","B","C","D"])
+//     f3   = Factor("f3", ["1","2"])
+//     task = Factor("task", [Level("go", weight=2), Level("stop")])
+//     MultiCrossBlock([f1,f3,task], [[f1,f3],[task]], [],
+//                     mode=RepeatMode.WEIGHT)
+//
+// It reported 8 trials, crossing sizes [8, 3], crossing weights [1, 3], and
+// over 60 samples produced exactly two count patterns: go=5/stop=3 and
+// go=6/stop=2. The trailing block is partial here (3 x 3 = 9 > 8), so this is
+// the LT case, where the two rules were most likely to part company.
+//
+// Our bounds give go in [5, 6] and stop in [2, 3] summing to 8, which is the
+// same two patterns. The fixture is kept here so the agreement is retested on
+// every run without SweetPea installed.
+factor f1: ["A", "B", "C", "D"]
+factor f3: ["1", "2"]
+factor task_w: ["go" ~weight 2, "stop"]
+experiment weighted_pair:
+  ~design: [f1, f3, task_w]
+  ~cross: [[f1, f3], [task_w]]
+  ~mode: #'weight
+
+let gw = geometry_of(weighted_pair)
+let r12 = gw.n_trials == 8
+report("weights x crossings: " ++ to_string(gw.n_trials)
+         ++ " trials, as SweetPea reports for the same design", r12)
+
+let gotw = synthesize_trials(weighted_pair, 60, ~strategy: #'iterate, ~solver: S)
+fun go_stop(s):
+  let g: for values(n = 0) (t in s): if t[2] == "go" | n + 1 | n
+  [g, s.length() - g]
+// every sequence the solver returns must sit inside the bounds
+let in_bounds:
+  for values(ok = #true) (s in gotw):
+    let p = go_stop(s)
+    ok && (p == [5, 3] || p == [6, 2])
+
+// Whether BOTH patterns are admitted cannot be read off what #'iterate
+// happens to return: it gives whatever the solver reaches first, and the
+// blocking clause forbids a sequence, not a count pattern, so sixty answers
+// can all share one pattern without the other being ruled out. Ask for each
+// instead -- and for one past the bound, which must come back empty.
+fun with_go(k):
+  synthesize_trials(weighted_pair, 1, ~constraints: [exactly_k(k, task_w, "go")],
+                    ~strategy: #'iterate, ~solver: S)
+let five = with_go(5)
+let six = with_go(6)
+let seven = with_go(7)
+let four = with_go(4)
+let r13 = in_bounds && five.length() == 1 && six.length() == 1
+            && seven.length() == 0 && four.length() == 0
+report("weights x crossings: go=5 and go=6 are both reachable, go=4 and go=7"
+         ++ " are not -- the two patterns SweetPea produces, and no others",
+       r13)
+when !r13
+| println("          in bounds: " ++ to_string(in_bounds)
+            ++ "; reachable 4/5/6/7: " ++ to_string(four.length())
+            ++ "/" ++ to_string(five.length()) ++ "/" ++ to_string(six.length())
+            ++ "/" ++ to_string(seven.length()))
+
+// ============================ 11. a derived factor across crossings
+// A combination can only be unrealizable when it *determines* the derived
+// factor, which needs every parent inside that same crossing. With the
+// parents split across crossings the combination settles nothing, so nothing
+// is dropped -- and a trial can still satisfy both.
+factor word: ["red", "blue"]
+factor congr(color, word):
+  [derived con(a, b): a == b,
+   derived inc(a, b): a != b]
+experiment split_parents:
+  ~design: [color, word, congr]
+  ~cross: [[color, congr], [word]]
+  ~mode: #'weight
+let gsp = geometry_of(split_parents)
+let gots = synthesize_trials(split_parents, 20, ~strategy: #'iterate, ~solver: S)
+let sp_ok:
+  for values(ok = #true) (s in gots):
+    for values(o = ok) (t in s):
+      o && t[2] == (if t[0] == t[1] | "con" | "inc")
+let r14 = gsp.combos.length() == 6 && gots.length() > 0 && sp_ok
+report("a derived factor crossed with one parent, the other in a second"
+         ++ " crossing: " ++ to_string(gsp.combos.length())
+         ++ " combinations, every derived value still follows", r14)
+
+let results = [r1, r2, r3, r4, checked, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14]
 let bad: for values(n = 0) (x in results): if x | n | n + 1
 println("")
 println(if bad == 0 | "several crossings are each balanced" | to_string(bad) ++ " FAILED")

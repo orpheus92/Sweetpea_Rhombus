@@ -96,3 +96,56 @@ let c = synthesize_trials(plan, 3, ~strategy: #'random)
 let d = synthesize_trials(plan, 3, ~strategy: #'random)
 println("~strategy: #'random run twice:")
 println("  identical across runs: " ++ to_string(c == d))
+
+// ---------------------------------------------------------------- #'uniform
+// SweetPea's UniformGen: enumerate every sequence, then draw from them. It is
+// uniform by construction rather than by argument, which makes it the oracle
+// the other two are checked against -- at the cost of enumerating first.
+println("\n~strategy: #'uniform")
+
+let S = "cryptominisat5"
+let every = synthesize_trials(plan, 1000, ~strategy: #'iterate, ~solver: S)
+let u_draws = synthesize_trials(plan, 2400, ~strategy: #'uniform, ~solver: S)
+
+// it draws only sequences the design admits, and with replacement reaches
+// every one of them
+let u_valid:
+  for values(ok = #true) (s in u_draws):
+    ok && every.contains(s) && check_sequence(plan, s) == []
+let u_seen:
+  for values(acc = []) (s in u_draws):
+    if acc.contains(s) | acc | List.add(acc, s)
+println("  draws: " ++ to_string(u_draws.length())
+          ++ ", all valid: " ++ to_string(u_valid)
+          ++ ", distinct: " ++ to_string(u_seen.length())
+          ++ " of " ++ to_string(every.length()))
+
+let u_counts:
+  for values(m = {}) (s in u_draws): m ++ { s: (m.get(s, 0)) + 1 }
+let u_expected = 2400 / every.length()
+let u_chi:
+  for values(acc = 0.0) (k in u_counts.keys()):
+    let d = u_counts[k] - u_expected
+    acc + (d * d) / u_expected
+println("  chi-square (df=" ++ to_string(every.length() - 1) ++ "):      "
+          ++ to_string(math.round(u_chi * 100.0) / 100.0))
+println("  verdict: " ++ (if u_chi < 49.73
+                          | "consistent with uniform"
+                          | "NOT consistent with uniform -- investigate"))
+when !u_valid || u_seen.length() != every.length()
+| println("  FAIL  #'uniform did not reach every sequence, or drew an invalid one")
+
+// the cap is what keeps it honest: it refuses rather than enumerating
+// something enormous
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+let capped = caught(fun ():
+                      synthesize_trials(plan, 1, ~strategy: #'uniform,
+                                        ~solver: S, ~uniform_cap: 5))
+println("  with ~uniform_cap: 5 on a 24-sequence design -> "
+          ++ (if capped && to_string(capped).contains("enumerates")
+              | "refused, as it should"
+              | "FAIL  expected a refusal"))

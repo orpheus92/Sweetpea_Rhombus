@@ -78,8 +78,13 @@ class Req(atoms, lo, hi)
 // parallel to `combos`, saying which crossing each combination belongs to.
 // With a single crossing -- the usual case -- `cross_idxs` has one element
 // and every entry of `cross_of` is 0.
-class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of, seg_len,
-           sustain, preamble, stride)
+// `cross_pres` is one preamble per crossing: the first trial of a segment
+// that crossing covers. It is a field rather than something `crossed`
+// recomputes from `preamble`, because the alignment mode decides it -- under
+// #'post_preamble every crossing waits for the longest preamble, under
+// #'parallel_start each begins at its own.
+class Geom(n_trials, factors, counts, combos, cross_idxs, cross_of, cross_pres,
+           seg_len, sustain, preamble, stride)
 class Constraint(name, reqs)
 
 // Constraints name factors and levels directly; these resolve a name to
@@ -316,8 +321,8 @@ fun within_each(c :: Constraint) :: Constraint:
              fun (geom):
                let one_segment:
                  Geom(geom.seg_len, geom.factors, geom.counts, geom.combos,
-                      geom.cross_idxs, geom.cross_of, geom.seg_len,
-                      geom.sustain, geom.preamble, geom.stride)
+                      geom.cross_idxs, geom.cross_of, geom.cross_pres,
+                      geom.seg_len, geom.sustain, geom.preamble, geom.stride)
                // validated against the segment, so a trial index too large
                // for one segment is refused here rather than landing in the
                // next segment
@@ -372,12 +377,8 @@ constraint crossed() ~given geom:
       let js:
         for values(acc = []) (j in 0..geom.combos.length()):
           if geom.cross_of[j] == x | List.add(acc, j) | acc
-      // a crossed window factor has no level during the preamble, so this
-      // crossing covers the trials after its own longest one
-      let pre:
-        for values(m = 0) (k in 0..idx.length()):
-          let p = geom.preamble[idx[k]]
-          if p > m | p | m
+      // where this crossing starts, which the alignment mode decided
+      let pre = geom.cross_pres[x]
       let len = geom.seg_len - pre
       // How many trials one full crossing takes, and how many of them each
       // combination is entitled to: the product of its levels' weights. With

@@ -72,6 +72,8 @@
   | ~cover: $factor_list
   | ~require_complete_crossing: $bool_expr
   | ~mode: $symbol_expr
+  | ~alignment: $symbol_expr
+  | ~continuous: $continuous_list
 ){
 
  Declares an experiment and binds it to @rhombus(name). Only @rhombus(~design)
@@ -109,9 +111,16 @@
  the ceiling of the trial count over its size. @tt{RepeatMode.REPEAT} belongs
  to the @tt{Repeat} block and is not implemented.
 
- Crossings must share a preamble, which is
- @tt{AlignmentMode.EQUAL_PREAMBLE}; the other alignment modes are not
- implemented.
+ @rhombus(~alignment) is SweetPea's @tt{AlignmentMode}, and also bears only
+ on several crossings. @rhombus(#'equal), the default, requires their
+ preambles to agree and refuses otherwise. @rhombus(#'post_preamble) starts
+ every crossing after the longest preamble. @rhombus(#'parallel_start) lets
+ each begin at its own, so the block need only be as long as the most
+ demanding crossing counted from trial 0, which can be shorter.
+
+ @rhombus(~continuous) lists the continuous factors a trial carries. They are
+ kept out of @rhombus(~design) because they are never crossed, constrained or
+ encoded --- see @rhombus(continuous).
 
  @rhombus(~require_complete_crossing) defaults to true, as @tt{CrossBlock}
  does. Set it to false to drop the crossed combinations that cannot occur and
@@ -134,6 +143,46 @@
  Because a @rhombus(factor) declaration binds a namespace as well as a value,
  read a field through the class --- @rhombus(Factor.levels(color)) rather than
  @rhombus(color.levels).
+
+}
+
+@doc(
+  class Continuous(name, deps, draw)
+  fun continuous(name :: String, d :: Dist) :: Continuous
+){
+
+ A factor whose value in a trial is a number drawn from a distribution rather
+ than a level chosen by the solver --- SweetPea's @tt{ContinuousFactor}.
+
+ @rhombus(deps) names the factors whose values in the same trial are handed to
+ the sampler, in order; it is empty for every distribution but
+ @rhombus(custom). A dependency may be a design factor or a continuous factor
+ declared earlier in @rhombus(~continuous); naming a later one is an error,
+ since its value does not exist yet.
+
+ Continuous columns follow the design columns in each trial, in declaration
+ order. They are drawn afresh for every sequence, under every strategy.
+
+}
+
+@doc(
+  fun uniform(lo :: Real, hi :: Real) :: Dist
+  fun gaussian(mean :: Real, sigma :: Real) :: Dist
+  fun exponential(rate :: Real) :: Dist
+  fun log_normal(mean :: Real, sigma :: Real) :: Dist
+  fun custom(deps :: List, f) :: Dist
+){
+
+ SweetPea's five @tt{Distribution} classes. @rhombus(gaussian) is Box-Muller
+ over two uniform draws; @rhombus(exponential) is inverse-transform, and
+ refuses a rate at or below zero.
+
+ @rhombus(custom) takes the factors to read and a function of their values, so
+ a continuous factor can follow from the trial rather than be drawn for it:
+
+ @rhombusblock(
+   custom([task, isi], fun (t, i): if t == "go" | 10.0 * i | 0.0)
+ )
 
 }
 

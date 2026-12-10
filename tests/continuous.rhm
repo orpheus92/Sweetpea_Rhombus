@@ -1,0 +1,99 @@
+#lang rhombus
+// Continuous factors: values drawn from a distribution rather than chosen by
+// the solver. SweetPea's ContinuousFactor, and like SweetPea this keeps them
+// out of the encoding entirely -- they are filled in once the discrete
+// sequence exists.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+factor color: ["red", "blue"]
+factor size:  ["small", "large"]
+
+def rt = continuous("rt", uniform(0.3, 1.2))
+def jitter = continuous("jitter", gaussian(0.5, 0.1))
+def wait = continuous("wait", exponential(2.0))
+// a custom distribution reads the values its named factors take in the trial
+def cost = continuous("cost", custom([color, rt],
+                                     fun (c, r): if c == "red" | r * 2.0 | r))
+
+experiment plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~continuous: [rt, jitter, wait, cost]
+
+// ============================ 1. the geometry ignores them
+// A continuous factor has no level, so it must not reach the encoding: the
+// trial count and the number of sequences are what they would be without it.
+let g = geometry_of(plan)
+let r1 = g.n_trials == 4 && g.factors.length() == 2
+report("continuous factors stay out of the geometry: " ++ to_string(g.n_trials)
+         ++ " trials over " ++ to_string(g.factors.length())
+         ++ " encoded factors", r1)
+
+let got = synthesize_trials(plan, 1, ~strategy: #'iterate, ~solver: S)
+let seq = got[0]
+
+// ============================ 2. every trial carries every column
+let r2 = seq.length() == 4
+           && (for values(ok = #true) (t in seq): ok && t.length() == 6)
+report("each trial carries 2 design columns and 4 continuous ones", r2)
+
+let cols = column_names(plan)
+let r3 = cols == ["color", "size", "rt", "jitter", "wait", "cost"]
+report("column_names lists design then continuous: " ++ to_string(cols), r3)
+
+// ============================ 3. the draws land in range
+let rts: for List (t in seq): t[2]
+let in_range:
+  for values(ok = #true) (v in rts): ok && v >= 0.3 && v <= 1.2
+let varied:
+  for values(acc = []) (v in rts): if acc.contains(v) | acc | List.add(acc, v)
+let r4 = in_range && varied.length() > 1
+report("uniform(0.3, 1.2) draws inside its range and varies between trials",
+       r4)
+
+let waits: for List (t in seq): t[4]
+let r5 = for values(ok = #true) (v in waits): ok && v > 0.0
+report("exponential(2.0) draws are positive", r5)
+
+// ============================ 4. a custom distribution reads its factors
+// cost is twice rt on a red trial and rt itself otherwise, so it is settled
+// by the two columns it names rather than drawn independently.
+let r6:
+  for values(ok = #true) (t in seq):
+    let want = if t[0] == "red" | t[2] * 2.0 | t[2]
+    ok && t[5] == want
+report("custom([color, rt], ...) is computed from those columns", r6)
+
+// ============================ 5. they do not disturb the checker
+// The checker reads the design columns and ignores the rest, so a sequence
+// with continuous values still passes.
+let r7 = check_sequence(plan, seq) == []
+report("the checker accepts a sequence carrying continuous columns", r7)
+
+// ============================ 6. and they reach the output
+let text = trials_to_csv(plan, seq)
+let header = String.split(text, "\n")[0]
+let r8 = header == "color,size,rt,jitter,wait,cost"
+report("CSV carries the continuous columns: " ++ to_string(header), r8)
+
+// ============================ 7. drawn afresh for each sequence
+let two = synthesize_trials(plan, 2, ~strategy: #'iterate, ~solver: S)
+let r9 = two.length() == 2
+           && (for List (t in two[0]): t[2]) != (for List (t in two[1]): t[2])
+report("each sequence gets its own draws", r9)
+
+// ============================ 8. #'random fills them too
+let drawn = synthesize_trials(plan, 1, ~strategy: #'random)
+let r10 = drawn.length() == 1 && drawn[0][0].length() == 6
+report("#'random fills continuous columns as well", r10)
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0 | "continuous factors are drawn, not solved" | to_string(bad) ++ " FAILED")

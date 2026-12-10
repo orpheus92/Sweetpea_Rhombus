@@ -1,0 +1,67 @@
+#lang rhombus
+// Continuous factors -- SweetPea's ContinuousFactor.
+//
+// Some things in a trial are not chosen from a set: a jittered inter-stimulus
+// interval, a reward amount, a response deadline. SweetPea keeps these out of
+// the solver and draws them once the discrete sequence exists, and so does
+// this. They are declared in their own clause for exactly that reason: they
+// are never crossed, never constrained, never given a variable.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color: ["red", "blue"]
+factor task:  ["go", "stop"]
+
+// four distributions, and one that reads other columns of the same trial
+def isi = continuous("isi", uniform(0.8, 1.2))
+def jitter = continuous("jitter", gaussian(0.0, 0.05))
+def wait = continuous("wait", exponential(1.5))
+def payout = continuous("payout", log_normal(0.0, 0.4))
+def reward = continuous("reward",
+                        custom([task, isi],
+                               fun (t, i): if t == "go" | 10.0 * i | 0.0))
+
+experiment plan:
+  ~design: [color, task]
+  ~cross: [color, task]
+  ~continuous: [isi, jitter, wait, payout, reward]
+
+let S = "cryptominisat5"
+let g = geometry_of(plan)
+
+println("A 2x2 crossing with five continuous columns.")
+println("")
+println("  the crossing is over " ++ to_string(g.factors.length())
+          ++ " factors and " ++ to_string(g.n_trials) ++ " trials --")
+println("  the continuous columns change none of that, because they never")
+println("  reach the solver.")
+println("")
+
+let seq = synthesize_trials(plan, 1, ~strategy: #'iterate, ~solver: S)[0]
+print_trials(plan, seq)
+println("")
+println("  `reward` is not drawn: custom([task, isi], ...) computes it from")
+println("  the two columns it names, so it is 10 x isi on a go trial and 0")
+println("  on a stop trial. Read it off the table above.")
+println("")
+
+// The same design solved twice gives the same discrete columns from
+// #'iterate and different continuous ones, since those are drawn each time.
+let twice = synthesize_trials(plan, 2, ~strategy: #'iterate, ~solver: S)
+println("two sequences from #'iterate:")
+println("  colour/task columns identical: "
+          ++ to_string((for List (t in twice[0]): [t[0], t[1]])
+                         == (for List (t in twice[1]): [t[0], t[1]])))
+println("  isi columns identical:         "
+          ++ to_string((for List (t in twice[0]): t[2])
+                         == (for List (t in twice[1]): t[2])))
+println("  (the discrete part of #'iterate is deterministic; the draws are not)")
+println("")
+
+// They travel with the sequence into the output.
+println("as CSV:")
+for (line in String.split(trials_to_csv(plan, seq), "\n")):
+  when line != ""
+  | println("  " ++ line)

@@ -86,7 +86,34 @@ let wd = experiments_to_dicts(win, [wseq])
 let r7 = wd[0][0]["repeated"] == #false
 report("a factor with no level on a trial keeps #false in the map", r7)
 
-let results = [r1, r2, r3, r4, r5, r6, r7]
+// ============================ 6. tabulation
+// The counting behind tabulate_experiments, checked as data rather than by
+// reading a table. Two sequences of the 2x2 design give 8 trials, each of
+// the four combinations twice.
+let tab = tabulation(plan, [seq, seq])
+let r8 = tab.length() == 4
+           && (for values(ok = #true) (row in tab): ok && row[1] == 2)
+report("tabulation counts each combination across sequences: "
+         ++ to_string(tab), r8)
+
+// restricted to one factor, the two colours split the eight trials
+let tab1 = tabulation(plan, [seq, seq], ~factors: [color])
+let r9 = tab1.length() == 2
+           && (for values(ok = #true) (row in tab1): ok && row[1] == 4)
+report("tabulation over one factor: " ++ to_string(tab1), r9)
+
+// a factor with no level on a trial drops that trial rather than counting
+// it under an empty value: the window factor is scored on 2 of 3 trials
+let tabw = tabulation(win, [wseq], ~factors: [repeated])
+let total_w: for values(n = 0) (row in tabw): n + row[1]
+let r10 = total_w == wseq.length() - 1
+report("a preamble trial is left out of the tabulation: " ++ to_string(total_w)
+         ++ " of " ++ to_string(wseq.length()) ++ " trials counted", r10)
+
+// and it prints without raising
+tabulate_experiments(plan, [seq], ~factors: [color, size])
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10]
 let bad: for values(n = 0) (x in results): if x | n | n + 1
 println("")
 println(if bad == 0 | "CSV export and the name-keyed form agree" | to_string(bad) ++ " FAILED")

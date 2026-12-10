@@ -8,6 +8,9 @@ export:
   synthesize_trials
   print_trials
   print_experiments
+  tabulate_experiments
+  tabulation
+  column_names
   trials_to_csv
   save_experiments_csv
   experiments_to_dicts
@@ -205,6 +208,11 @@ fun geometry_of(exp :: Experiment) :: Geom:
             ++ " not " ++ to_string(mode)
             ++ "\n  SweetPea's RepeatMode.REPEAT belongs to its Repeat block,"
             ++ " which is not implemented")
+  let align = if exp.alignment | exp.alignment | #'equal
+  when align != #'equal && align != #'post_preamble
+         && align != #'parallel_start
+  | error("experiment " ++ exp.name ++ ": ~alignment must be #'equal,"
+            ++ " #'post_preamble or #'parallel_start, not " ++ to_string(align))
   when mode == #'equal && cross_idxs.length() > 1
   | for (x in 1..crossing_sizes.length()):
       when crossing_sizes[x] != crossing_sizes[0]
@@ -258,6 +266,47 @@ fun geometry_of(exp :: Experiment) :: Geom:
   let crossed_pre:
     for values(m = 0) (fi in List.append(& cross_idxs)):
       if pre_of[fi] > m | pre_of[fi] | m
+  // each crossing's own preamble: the latest trial at which every one of its
+  // factors has a level
+  let crossing_pres:
+    for List (idx in cross_idxs):
+      for values(m = 0) (fi in idx):
+        if pre_of[fi] > m | pre_of[fi] | m
+  // SweetPea's AlignmentMode.EQUAL_PREAMBLE, its default: with several
+  // crossings the preambles must agree, because a crossing whose factors
+  // start later would otherwise be balanced over a different stretch of
+  // trials than the others, and it would rather raise than pick a meaning.
+  // The other two modes pick one.
+  when align == #'equal && cross_idxs.length() > 1
+  | for (x in 1..crossing_pres.length()):
+      when crossing_pres[x] != crossing_pres[0]
+      | error("experiment " ++ exp.name ++ ": crossing " ++ to_string(x)
+                ++ " has preamble " ++ to_string(crossing_pres[x])
+                ++ " but crossing 0 has " ++ to_string(crossing_pres[0])
+                ++ "\n  crossings with different preambles need"
+                ++ " ~alignment: #'post_preamble, which starts them all"
+                ++ "\n  after the longest, or #'parallel_start, which lets"
+                ++ " each begin at its own")
+  // Where each crossing starts. #'post_preamble makes them all wait for the
+  // longest preamble; the other two leave each at its own, which under
+  // #'equal is the same number anyway.
+  let cross_pres:
+    if align == #'post_preamble
+    | for List (p in crossing_pres): crossed_pre
+    | crossing_pres
+  // What the block carries on top of one crossing. Under #'equal and
+  // #'post_preamble every crossing is sized from the largest and sits after
+  // the longest preamble, which is what this always did. Under
+  // #'parallel_start the block only has to be long enough for the most
+  // demanding crossing counted from trial 0, which can be shorter.
+  let lead:
+    if align != #'parallel_start
+    | crossed_pre
+    | let need:
+        for values(m = 0) (x in 0..crossing_sizes.length()):
+          let n = crossing_sizes[x] + cross_pres[x]
+          if n > m | n | m
+      need - crossing_size
   let body0 = if min_trials > crossing_size | min_trials | crossing_size
   // Coverage can lengthen the design: one trial per combination at least,
   // rounded up so the crossing still gets whole passes.
@@ -267,10 +316,10 @@ fun geometry_of(exp :: Experiment) :: Geom:
     | let needed = realizable_combinations(exp.cover).length()
       let need = if needed > body0 | needed | body0
       ((need + crossing_size - 1) div crossing_size) * crossing_size
-  let inner_trials = body + crossed_pre
+  let inner_trials = body + lead
   if !exp.within
   | Geom(inner_trials, for List (f in exp.design): plain(f), counts,
-         combos, cross_idxs, cross_of, inner_trials,
+         combos, cross_idxs, cross_of, cross_pres, inner_trials,
          for List (fi in 0..exp.design.length()): 1,
          pre_of, stride_of)
   | // the ~within factors join the design at the end, each held constant
@@ -285,7 +334,7 @@ fun geometry_of(exp :: Experiment) :: Geom:
       (for List (fi in 0..exp.design.length()): 1)
         ++ (for List (f in withins): inner_trials)
     Geom(inner_trials * n_seg, facs, cs, combos,
-         cross_idxs, cross_of, inner_trials, sustain,
+         cross_idxs, cross_of, cross_pres, inner_trials, sustain,
          pre_of ++ (for List (f in withins): 0),
          stride_of ++ (for List (f in withins): 1))
 
@@ -639,8 +688,15 @@ fun set_at(lst :: List, k :: Int, v) :: List:
 fun propose(geom :: Geom, design :: List) :: List:
   let n_fac = geom.factors.length()
   let n_seg = geom.n_trials / geom.seg_len
-  // The skeleton is laid out from the first crossing; a design with several
-  // is refused before reaching here (see synthesize_trials).
+  // The skeleton is laid out from the first crossing. Any further crossing
+  // constrains factors this leaves free, so it is reached by rejection: a
+  // proposal that misses it is thrown away by the same checker that judges
+  // everything else. Slower than constructing a conforming fill, but correct
+  // for every configuration -- including the per-crossing weights, sustain
+  // counts and alignment modes this does not model yet. A constructive fill
+  // would skew silently wherever it failed to model one of them, and the
+  // checker cannot catch that: it rejects invalid sequences, not a biased
+  // distribution.
   let idx0 = geom.cross_idxs[0]
   let js0:
     for values(acc = []) (j in 0..geom.combos.length()):
@@ -658,10 +714,7 @@ fun propose(geom :: Geom, design :: List) :: List:
   let seg_combo:
     shuffle(combinations(for List (fi in sustained_idx): geom.counts[fi]))
   // the crossing covers the trials after the longest crossed preamble
-  let pre:
-    for values(m = 0) (k in 0..idx0.length()):
-      let p = geom.preamble[idx0[k]]
-      if p > m | p | m
+  let pre = geom.cross_pres[0]
   let scored = geom.seg_len - pre
   // the declared factor for a position, which carries the predicates
   fun declared(fi):
@@ -819,22 +872,38 @@ fun col_pad(str :: String, n :: Int) :: String:
 fun print_trials(exp :: Experiment, seq :: List) :: Void:
   let geom = geometry_of(exp)
   let n_fac = geom.factors.length()
-  // each column is as wide as its factor's name or its widest level
+  let cols = column_names(exp)
+  let n_col = cols.length()
+  // A continuous column holds a number, not a level, so it is shown to three
+  // decimals rather than in full. Which columns those are is decided by
+  // position: everything past the design is continuous.
+  fun shown(v, fi):
+    cond
+    | v == #false: ""
+    | fi < n_fac: to_string(v)
+    | ~else: to_string(math.round(v * 1000.0) / 1000.0)
+  // each column is as wide as its name, its widest level, or its widest value
   let widths:
-    for List (fi in 0..n_fac):
-      for values(w = geom.factors[fi].name.length()) (l in geom.factors[fi].levels):
-        let n = to_string(l).length()
+    for List (fi in 0..n_col):
+      let from_levels:
+        if fi >= n_fac
+        | cols[fi].length()
+        | for values(w = cols[fi].length()) (l in geom.factors[fi].levels):
+            let n = to_string(l).length()
+            if n > w | n | w
+      for values(w = from_levels) (t in seq):
+        let n = shown(t[fi], fi).length()
         if n > w | n | w
   let n_wide = to_string(seq.length()).length()
   // the last column is not padded, so no line carries trailing spaces
   fun cell(v, fi):
-    if fi == n_fac - 1 | v | col_pad(v, widths[fi] + 2)
+    if fi == n_col - 1 | v | col_pad(v, widths[fi] + 2)
   let header:
-    for values(acc = col_pad("", n_wide + 2)) (fi in 0..n_fac):
-      acc ++ cell(geom.factors[fi].name, fi)
+    for values(acc = col_pad("", n_wide + 2)) (fi in 0..n_col):
+      acc ++ cell(cols[fi], fi)
   println(header)
   let rule:
-    for values(acc = col_pad("", n_wide + 2)) (fi in 0..n_fac):
+    for values(acc = col_pad("", n_wide + 2)) (fi in 0..n_col):
       acc ++ cell((for values(d = "") (k in 0..widths[fi]): d ++ "-"), fi)
   println(rule)
   let n_seg = seq.length() / geom.seg_len
@@ -843,9 +912,8 @@ fun print_trials(exp :: Experiment, seq :: List) :: Void:
     when n_seg > 1 && i > 0 && i mod geom.seg_len == 0
     | println("")
     let row:
-      for values(acc = col_pad(to_string(i + 1), n_wide) ++ "  ") (fi in 0..n_fac):
-        let v = if seq[i][fi] == #false | "" | to_string(seq[i][fi])
-        acc ++ cell(v, fi)
+      for values(acc = col_pad(to_string(i + 1), n_wide) ++ "  ") (fi in 0..n_col):
+        acc ++ cell(shown(seq[i][fi], fi), fi)
     println(row)
 
 fun print_experiments(exp :: Experiment, trials :: List) :: Void:
@@ -857,9 +925,149 @@ fun print_experiments(exp :: Experiment, trials :: List) :: Void:
     println("Experiment " ++ to_string(k + 1) ++ ":")
     print_trials(exp, trials[k])
 
+// SweetPea's tabulate_experiments: how often each combination of the chosen
+// factors occurs across the sequences, and what share of the trials that is.
+// With no ~factors given it tabulates the whole design, which is rarely what
+// anyone wants but is what SweetPea does.
+//
+// A trial where one of the chosen factors has no level -- a window factor
+// inside its preamble -- is left out rather than counted under an empty
+// value: it has no combination to count.
+// The counting on its own, as a list of [combination, count] pairs in the
+// order the combinations first occur. Exposed so a caller can do something
+// other than print, and so a test can check the numbers rather than a table.
+fun tabulation(exp :: Experiment, trials :: List,
+               ~factors: fs :: List = []) :: List:
+  let geom = geometry_of(exp)
+  let idx:
+    if fs == []
+    | for List (fi in 0..geom.factors.length()): fi
+    | for List (f in fs): index_of_factor(geom, f)
+  let rows:
+    let nested:
+      for List (s in trials):
+        for values(acc = []) (t in s):
+          let vals: for List (fi in idx): t[fi]
+          let missing:
+            for values(b = #false) (v in vals): b || v == #false
+          if missing | acc | List.add(acc, vals)
+    List.append(& nested)
+  let keys:
+    for values(acc = []) (r in rows):
+      if acc.contains(r) | acc | List.add(acc, r)
+  for List (k in keys):
+    let n:
+      for values(m = 0) (r in rows): if r == k | m + 1 | m
+    [k, n]
+
+fun tabulate_experiments(exp :: Experiment, trials :: List,
+                         ~factors: fs :: List = []) :: Void:
+  let geom = geometry_of(exp)
+  let idx:
+    if fs == []
+    | for List (fi in 0..geom.factors.length()): fi
+    | for List (f in fs): index_of_factor(geom, f)
+  let rows:
+    let nested:
+      for List (s in trials):
+        for values(acc = []) (t in s):
+          let vals: for List (fi in idx): t[fi]
+          let missing:
+            for values(b = #false) (v in vals): b || v == #false
+          if missing | acc | List.add(acc, vals)
+    List.append(& nested)
+  let total = rows.length()
+  when total == 0
+  | println("no trials to tabulate")
+  // combinations in the order they first occur, which keeps the table stable
+  let keys:
+    for values(acc = []) (r in rows):
+      if acc.contains(r) | acc | List.add(acc, r)
+  let names: for List (fi in idx): geom.factors[fi].name
+  let widths:
+    for List (c in 0..idx.length()):
+      for values(w = names[c].length()) (k in keys):
+        let n = to_string(k[c]).length()
+        if n > w | n | w
+  let header:
+    for values(acc = "") (c in 0..idx.length()):
+      acc ++ col_pad(names[c], widths[c] + 2)
+  println(header ++ col_pad("count", 7) ++ "share")
+  let rule:
+    for values(acc = "") (c in 0..idx.length()):
+      acc ++ col_pad((for values(d = "") (k in 0..widths[c]): d ++ "-"),
+                     widths[c] + 2)
+  println(rule ++ col_pad("-----", 7) ++ "-----")
+  for (k in keys):
+    let n:
+      for values(m = 0) (r in rows): if r == k | m + 1 | m
+    // one decimal place, by integer arithmetic
+    let tenths = (n * 1000 + total div 2) div total
+    let cells:
+      for values(acc = "") (c in 0..idx.length()):
+        acc ++ col_pad(to_string(k[c]), widths[c] + 2)
+    println(cells ++ col_pad(to_string(n), 7)
+              ++ to_string(tenths div 10) ++ "." ++ to_string(tenths mod 10)
+              ++ "%")
+
 fun count_sequences(exp :: Experiment) :: Int:
   factorial(geometry_of(exp).n_trials)
 
+
+// --------------------------------------------------- continuous factors
+// A continuous factor is drawn once the discrete sequence exists, which is
+// what SweetPea does too (`block.sample_continuous`, after the solver). None
+// of the encoding knows they exist: they are appended to each trial after
+// `decode`, in the order they were declared, so a trial is its design values
+// followed by its continuous ones.
+fun continuous_list(exp :: Experiment) :: List:
+  if exp.continuous_factors | exp.continuous_factors | []
+
+// Every column a trial carries, discrete then continuous. Both printers and
+// the CSV writer go through this so they cannot disagree about the order.
+fun column_names(exp :: Experiment) :: List:
+  let geom = geometry_of(exp)
+  (for List (f in geom.factors): f.name)
+    ++ (for List (c in continuous_list(exp)): c.name)
+
+// Where a dependency's value sits in a trial: among the design columns, or
+// among the continuous ones appended after them. Hoisted out of
+// `fill_continuous` so it is a plain top-level function rather than a
+// definition nested inside an `if` alternative.
+fun dep_index(names :: List, cs :: List, d) :: Int:
+  let nm = d.name
+  let in_design:
+    for values(found = -1) (fi in 0..names.length()):
+      if names[fi] == nm | fi | found
+  if in_design >= 0
+  | in_design
+  | let among:
+      for values(found = -1) (k in 0..cs.length()):
+        if cs[k].name == nm | k | found
+    when among < 0
+    | error("continuous factor: `" ++ nm ++ "` is named as a dependency but"
+              ++ " is neither in ~design nor in ~continuous")
+    names.length() + among
+
+fun draw_into(seq :: List, names :: List, cs :: List) :: List:
+  for List (t in seq):
+    for values(row = t) (c in cs):
+      let vals:
+        for List (d in c.deps):
+          let i = dep_index(names, cs, d)
+          when i >= row.length()
+          | error("continuous factor `" ++ c.name ++ "`: it reads `"
+                    ++ d.name ++ "`, which is declared after it")
+          row[i]
+      row ++ [(c.draw)(vals)]
+
+fun fill_continuous(exp :: Experiment, seq :: List) :: List:
+  let cs = continuous_list(exp)
+  if cs == []
+  | seq
+  | let geom = geometry_of(exp)
+    let names: for List (f in geom.factors): f.name
+    draw_into(seq, names, cs)
 
 // ------------------------------------------------------------- exporting
 // SweetPea's `experiments_to_dicts` and `save_experiments_csv`. Python needs
@@ -880,10 +1088,18 @@ fun csv_cell(v) :: String:
 
 fun csv_rows(exp :: Experiment, seq :: List) :: List:
   let geom = geometry_of(exp)
-  let head_cells: for List (f in geom.factors): csv_cell(f.name)
+  let n_fac = geom.factors.length()
+  let cols = column_names(exp)
+  let head_cells: for List (nm in cols): csv_cell(nm)
   let body:
     for List (t in seq):
-      let cells: for List (v in t): csv_cell(v)
+      let cells:
+        for List (fi in 0..cols.length()):
+          let v = t[fi]
+          // continuous columns are written to three decimals, as they print
+          if v != #false && fi >= n_fac
+          | csv_cell(math.round(v * 1000.0) / 1000.0)
+          | csv_cell(v)
       String.join(cells, ",")
   List.cons(String.join(head_cells, ","), body)
 
@@ -922,21 +1138,40 @@ fun synthesize_trials(exp :: Experiment,
                       ~constraints: extra :: List = [],
                       ~strategy: strategy :: Symbol = #'iterate,
                       ~solver: solver :: String = "cryptominisat5",
-                      ~tmp: tmp :: String = "/tmp/sp_r.cnf") :: List:
+                      ~tmp: tmp :: String = "/tmp/sp_r.cnf",
+                      ~uniform_cap: uniform_cap :: Int = 20000) :: List:
   let geom = geometry_of(exp)
   let (var_of, n_vars, width, base) = numbering(geom)
   let reqs = all_reqs(geom, exp, extra)
-  match strategy
-  | #'iterate: gather(geom, var_of, n_vars, reqs, count, [], [], solver, tmp)
-  | #'random:
-      // The proposal lays out one crossing and fills the rest in; satisfying
-      // a second crossing would be left entirely to rejection, which is slow
-      // enough to look like a hang. Refused by name rather than silently.
-      when geom.cross_idxs.length() > 1
-      | error("synthesize_trials: ~strategy: #'random handles one crossing,"
-                ++ " and this design has "
-                ++ to_string(geom.cross_idxs.length())
-                ++ "\n  use ~strategy: #'iterate")
-      sample_uniformly(exp, geom, extra, count, 10000)
-  | ~else: error("synthesize_trials: unknown ~strategy: " ++ to_string(strategy)
-                   ++ "\n  known: #'iterate, #'random")
+  // The match is bound to a name rather than written inside a call: its `|`
+  // clauses would each start a new group inside the parentheses, which is a
+  // parse error, not a style matter.
+  let raw:
+    match strategy
+    | #'iterate: gather(geom, var_of, n_vars, reqs, count, [], [], solver, tmp)
+    | #'random: sample_uniformly(exp, geom, extra, count, 10000)
+    | #'uniform:
+        // SweetPea's UniformGen: enumerate every sequence the design admits,
+        // then draw from them uniformly. The only strategy that is uniform by
+        // construction rather than by argument -- #'random is uniform too, but
+        // that rests on the reasoning in the guide, where this rests on having
+        // the whole set in hand. It pays the full enumeration first, so it is
+        // for small designs, and for checking the other strategies against.
+        //
+        // Samples WITH replacement, as #'random does: asking for more draws
+        // than there are sequences is a sample, not an error.
+        let all = gather(geom, var_of, n_vars, reqs, uniform_cap + 1, [], [],
+                         solver, tmp)
+        cond
+        | all.length() > uniform_cap:
+            error("synthesize_trials: ~strategy: #'uniform enumerates every"
+                    ++ " sequence before drawing, and this design has more than "
+                    ++ to_string(uniform_cap)
+                    ++ "\n  raise ~uniform_cap if you meant to wait, or use"
+                    ++ " #'random, which samples without enumerating")
+        | all.length() == 0: []
+        | ~else:
+            for List (k in 0..count): all[math.random(all.length())]
+    | ~else: error("synthesize_trials: unknown ~strategy: " ++ to_string(strategy)
+                     ++ "\n  known: #'iterate, #'random, #'uniform")
+  for List (s in raw): fill_continuous(exp, s)

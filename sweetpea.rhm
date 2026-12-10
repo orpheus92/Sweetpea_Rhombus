@@ -8,6 +8,13 @@
 
 export:
   Factor
+  Continuous
+  continuous
+  uniform
+  gaussian
+  exponential
+  log_normal
+  custom
   DerivedLevel
   Experiment
   factor
@@ -33,8 +40,81 @@ class DerivedLevel(name, arity, predicate)
 // #'equal -- the same way ~min_trials and ~cover carry #false when absent.
 // A quoted symbol cannot be written as the default inside the syntax
 // template below, which is what `'#\'equal'` tried and failed to do.
+// `alignment` is SweetPea's AlignmentMode, and like `mode` bears only on
+// several crossings: #'equal insists their preambles agree, #'post_preamble
+// starts them all after the longest one, #'parallel_start lets each begin at
+// its own. #false means none was written, and reads as #'equal.
+// A continuous factor carries a number rather than a level, drawn from a
+// distribution once the discrete sequence exists. SweetPea keeps these out of
+// the solver entirely, and so does this: they are never crossed, never
+// constrained, and never given a variable. That is why they are declared in
+// their own clause rather than in ~design -- in SweetPea a ContinuousFactor
+// goes in the design and is then filtered out again at every stage.
+//
+//   def rt = continuous("rt", uniform(0.3, 1.2))
+//   def cost = continuous("cost", custom([color, rt],
+//                                        fun (c, r): if c == "red" | r * 2 | r))
+//
+// `deps` names the factors whose values in the same trial are handed to the
+// sampler, in order. They may be discrete factors or earlier continuous ones.
+class Continuous(name, deps, draw)
+class Dist(deps, draw)
+
+fun continuous(name :: String, d :: Dist) :: Continuous:
+  Continuous(name, d.deps, d.draw)
+
+// A float in [0, 1). `math.random` gives an integer below its argument, so
+// this is the one place the granularity is fixed: a millionth.
+fun unit_random():
+  math.random(1000000) / 1000000.0
+
+// Each distribution names its sampler rather than writing it inline as an
+// argument: a multi-line `fun` body inside a call is where shrubbery's
+// indentation rules are easiest to get wrong, and there is nothing to gain
+// by risking it here.
+fun uniform(lo :: Real, hi :: Real) :: Dist:
+  when hi < lo
+  | error("uniform: high " ++ to_string(hi) ++ " is below low "
+            ++ to_string(lo))
+  fun draw(vals):
+    lo + unit_random() * (hi - lo)
+  Dist([], draw)
+
+// Box-Muller, which needs no library beyond log, sqrt and cos
+fun gaussian(mean :: Real, sigma :: Real) :: Dist:
+  when sigma < 0
+  | error("gaussian: sigma cannot be negative, and was "
+            ++ to_string(sigma))
+  fun draw(vals):
+    let u = 1.0 - unit_random()      // in (0, 1], so the log is finite
+    let v = unit_random()
+    let r = math.sqrt(-2.0 * math.log(u))
+    mean + sigma * r * math.cos(2.0 * math.pi * v)
+  Dist([], draw)
+
+fun exponential(rate :: Real) :: Dist:
+  when rate <= 0
+  | error("exponential: rate must be positive, not " ++ to_string(rate))
+  fun draw(vals):
+    let u = 1.0 - unit_random()
+    (- math.log(u)) / rate
+  Dist([], draw)
+
+fun log_normal(mean :: Real, sigma :: Real) :: Dist:
+  let g = gaussian(mean, sigma)
+  fun draw(vals):
+    math.exp((g.draw)(vals))
+  Dist([], draw)
+
+// SweetPea's CustomDistribution: any function, over the values its named
+// factors take in that trial.
+fun custom(deps :: List, f) :: Dist:
+  fun draw(vals):
+    f(& vals)
+  Dist(deps, draw)
+
 class Experiment(name, design, cross, constraints, within, in_order, min_trials,
-                 cover, complete_crossing, mode)
+                 cover, complete_crossing, mode, alignment, continuous_factors)
 
 // A plain level is its own value, a string. A derived level is an object
 // carrying a predicate, and its value is its name -- so a trial reads the
@@ -233,11 +313,13 @@ defn.macro 'experiment $name:
       | '~cover: $x': ["cover", x]
       | '~require_complete_crossing: $x': ["complete", x]
       | '~mode: $x': ["mode", x]
+      | '~alignment: $x': ["alignment", x]
+      | '~continuous: $x': ["continuous", x]
       | ~else:
           error("experiment " ++ s ++ ": unrecognized clause `"
                   ++ to_string(c) ++ "`; expected ~design, ~cross, ~within,"
                   ++ " ~min_trials, ~cover, ~require_complete_crossing,"
-                  ++ " ~mode or ~constraints")
+                  ++ " ~mode, ~alignment, ~continuous or ~constraints")
   fun one(kind):
     for values(found = #false) (p in parsed):
       if p[0] == kind | p[1] | found
@@ -297,6 +379,8 @@ defn.macro 'experiment $name:
   let cv = one("cover")
   let rcc = one("complete")
   let md = one("mode")
+  let al = one("alignment")
+  let cf = one("continuous")
   'def $name = Experiment($s, $design, $cross,
                           $(if cons | cons | '[]'),
                           $(if within | within | '#false'),
@@ -304,4 +388,6 @@ defn.macro 'experiment $name:
                           $(if mt | mt | '#false'),
                           $(if cv | cv | '#false'),
                           $(if rcc | rcc | '#true'),
-                          $(if md | md | '#false'))'
+                          $(if md | md | '#false'),
+                          $(if al | al | '#false'),
+                          $(if cf | cf | '[]'))'

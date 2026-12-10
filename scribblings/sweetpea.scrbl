@@ -241,12 +241,14 @@ Two restrictions, both SweetPea's:
         @tt{RepeatMode.WEIGHT}. The default, @rhombus(#'equal), matches
         @tt{RepeatMode.EQUAL}: it would rather refuse than pick a way to
         reconcile them.}
-  @item{Crossings must share a @italic{preamble}. A window factor in one
-        crossing and not another gives them different ones, and they would
-        then be balanced over different stretches of trials. SweetPea's
-        @tt{AlignmentMode.EQUAL_PREAMBLE}, its default, raises there too; its
-        @tt{POST_PREAMBLE} and @tt{PARALLEL_START} modes allow it and are not
-        implemented here.}
+  @item{Crossings must share a @italic{preamble}, unless you say which way to
+        reconcile them. A window factor in one crossing and not another gives
+        them different ones, and they would then be balanced over different
+        stretches of trials. @rhombus(~alignment: #'equal), the default,
+        refuses --- as SweetPea's @tt{AlignmentMode.EQUAL_PREAMBLE} does.
+        @rhombus(#'post_preamble) starts every crossing after the longest
+        preamble; @rhombus(#'parallel_start) lets each begin at its own, which
+        can make the block shorter.}
 )
 
 @rhombus(#'iterate) and @rhombus(check_sequence) handle any number of
@@ -287,6 +289,45 @@ together with its parents asks for something contradictory, and
 @rhombus(~require_complete_crossing) decides what happens then --- no solution,
 which is SweetPea's default, or a crossing over the combinations that can
 actually occur.
+
+@section{Continuous factors}
+
+Not everything in a trial is chosen from a set. A jittered interval, a reward,
+a deadline --- these are drawn from a distribution, and no solver is involved:
+
+@rhombusblock(
+  def isi = continuous("isi", uniform(0.8, 1.2))
+  def jitter = continuous("jitter", gaussian(0.0, 0.05))
+
+  experiment plan:
+    ~design: [color, task]
+    ~cross: [color, task]
+    ~continuous: [isi, jitter]
+)
+
+Five distributions: @rhombus(uniform), @rhombus(gaussian),
+@rhombus(exponential), @rhombus(log_normal), and @rhombus(custom), which takes
+a list of factors and a function over the values they hold in that trial:
+
+@rhombusblock(
+  def reward = continuous("reward",
+                          custom([task, isi],
+                                 fun (t, i): if t == "go" | 10.0 * i | 0.0))
+)
+
+These are SweetPea's @tt{ContinuousFactor} and its five @tt{Distribution}
+classes. SweetPea keeps them out of the solver entirely --- they are drawn
+after the discrete sequence exists --- and so does this. They are never
+crossed, never constrained, and never given a variable.
+
+That is why they go in their own clause rather than in @rhombus(~design).
+SweetPea puts a @tt{ContinuousFactor} in the design and then filters it out
+again at every stage; here the separation is in the notation, so nothing
+downstream has to remember to exclude them. A trial is its design values
+followed by its continuous ones, and @rhombus(column_names) gives the order.
+
+They travel with the sequence: @rhombus(print_trials) shows them to three
+decimals, and @rhombus(save_experiments_csv) writes them.
 
 @section{Nesting}
 
@@ -519,6 +560,13 @@ fixes a within-trial derived level, the free parents are drawn uniformly from
 among the assignments that produce it, which is what keeps the result uniform
 rather than merely valid.
 
+@rhombus(#'uniform) is SweetPea's @tt{UniformGen}: it enumerates every
+sequence the design admits and then draws from them, with replacement. It is
+the only strategy that is uniform by @italic{construction} rather than by
+argument, which makes it the oracle the other two are checked against --- at
+the cost of enumerating first. @rhombus(~uniform_cap) bounds that, and it
+refuses rather than grinding when a design exceeds it.
+
 Measured on a 2x2 design, 2400 draws over the 24 possible sequences: every draw
 valid, all 24 seen, chi-square 18.56 on 23 degrees of freedom against a p=.001
 critical value of 49.73. The test asserts at p=.001 rather than p=.05
@@ -543,7 +591,10 @@ trip. A factor with no level on a trial, such as a window factor inside its
 preamble, writes an empty field.
 
 @rhombus(experiments_to_dicts) gives the same data keyed by factor name, for
-feeding something other than a file.
+feeding something other than a file, and @rhombus(tabulate_experiments) prints
+how often each combination of the factors you name occurs, with its share ---
+SweetPea's @tt{tabulate_experiments}. @rhombus(tabulation) returns the same
+counts as data.
 
 @section{Running everything}
 
@@ -573,14 +624,17 @@ Not implemented:
         @tt{Relax}, which searches over @italic{k} rather than declaring
         anything. Both belong to SweetPea's concession ladder, which sits
         awkwardly with declaring a constraint once.}
-  @item{Continuous factors and their distributions. SweetPea keeps these out
-        of the solver too, so they are a separate pass rather than encoding
-        work.}
+  @item{@tt{tabulate_experiments}' neural-network cousins,
+        @tt{auto_correlation_scores_sample_within} and
+        @tt{_samples_between}. Those train a model to predict a factor from
+        preceding trials; they belong in a statistics environment rather than
+        in the design language.}
   @item{@tt{LatinSquare} over three or more factors, which needs an odometer
         over the rotations of all but the longest.}
-  @item{@tt{MultiCrossBlock}'s @tt{AlignmentMode.POST_PREAMBLE} and
-        @tt{PARALLEL_START}; the crossings themselves are supported, and so
-        are its @tt{EQUAL} and @tt{WEIGHT} repeat modes.}
+  @item{@tt{CMSGen} and @tt{UniGen} as strategies. Both are largely a matter
+        of invoking a different solver executable, but neither binary was
+        available to test against, and a sampler that has never been run is
+        worse than one that is absent.}
   @item{@tt{Repeat} and @tt{Merge}, and with them @tt{RepeatMode.REPEAT} and
         the per-crossing sustain counts they carry.}
 )

@@ -40,8 +40,11 @@
  trial.
 
  The @rhombus(extra) constraints are added to those the experiment declares.
- @rhombus(strategy) is @rhombus(#'iterate) or @rhombus(#'random); anything else
- is an error that names the two. Returns fewer sequences than asked for,
+ @rhombus(strategy) is @rhombus(#'iterate), @rhombus(#'random) or
+ @rhombus(#'uniform); anything else is an error that names the three.
+ @rhombus(#'uniform) enumerates every sequence before drawing, so it also
+ takes @rhombus(~uniform_cap) (default 20000) and refuses rather than grinding
+ when a design exceeds it. Returns fewer sequences than asked for,
  including none, when the design admits fewer.
 
 }
@@ -138,6 +141,32 @@
  Both follow RFC 4180: a field holding a comma, a quote or a newline is quoted,
  and a quote inside it is doubled. A factor with no level on a trial writes an
  empty field, which is what @rhombus(print_trials) shows as an empty cell.
+
+}
+
+@doc(
+  fun tabulate_experiments(exp :: Experiment, trials :: List,
+                           ~factors: fs :: List = []) :: Void
+  fun tabulation(exp :: Experiment, trials :: List,
+                 ~factors: fs :: List = []) :: List
+  fun column_names(exp :: Experiment) :: List
+){
+
+ @rhombus(tabulate_experiments) prints how often each combination of the named
+ factors occurs across the sequences, with its share --- SweetPea's
+ @tt{tabulate_experiments}. With no @rhombus(~factors) it tabulates the whole
+ design.
+
+ @rhombus(tabulation) returns the same counts as a list of
+ @rhombus([combination, count]) pairs, in the order the combinations first
+ occur, for a caller that wants to do something other than print.
+
+ A trial where one of the named factors has no level --- a window factor
+ inside its preamble --- is left out rather than counted under an empty value.
+
+ @rhombus(column_names) gives the columns a trial carries, design factors
+ first and then continuous ones. The printers and the CSV writer all go
+ through it, so they cannot disagree about the order.
 
 }
 
