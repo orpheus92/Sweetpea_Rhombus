@@ -148,19 +148,28 @@ fun exactly(n, atoms):  Req(atoms, n, n)
 fun at_most(n, atoms):  Req(atoms, 0, n)
 fun at_least(n, atoms): Req(atoms, n, atoms.length())
 
-// How an argument reads inside a constraint's name. A factor by its name
-// rather than its whole structure, a level in quotes so it is visibly a
-// string, a constraint by its own name so `within_each` nests, and a list
-// recursively.
+// How an argument reads inside a constraint's name. A level in quotes so it
+// is visibly a string, a count as itself, a constraint by its own name so
+// `within_each` nests, a list recursively, and anything else -- in practice a
+// factor -- by its `name`.
+//
+// That last case is deliberately a shape and not a type. This module names no
+// type from the notation layer: it works on a `Geom`, which carries factors
+// but whose shape is all this module needs (`geom.factors[fi].name` and
+// `.levels` are already read the same way). Importing `Factor` here to
+// pretty-print a label would couple the requirement layer to the notation
+// layer for a cosmetic reason.
 fun label_of(v) :: String:
   cond
   | v is_a String: "\"" ++ v ++ "\""
-  | v is_a Factor: v.name
+  | v is_a Int: to_string(v)
+  | v is_a Real: to_string(v)
+  | v is_a Boolean: to_string(v)
   | v is_a Constraint: v.name
   | v is_a List:
       let parts: for List (x in v): label_of(x)
       "[" ++ String.join(parts, ", ") ++ "]"
-  | ~else: to_string(v)
+  | ~else: v.name
 
 // A constraint's name, read back as the call that made it. SweetPea reports a
 // constraint by its class name with `k` and `level` appended when it has them
