@@ -59,15 +59,25 @@ Homebrew checksum problem and why conda's Racket will not work, are in the
 Installation section of the guide,
 [`scribblings/sweetpea.scrbl`](scribblings/sweetpea.scrbl).
 
-The `#'unigen` sampling strategy additionally needs the `unigen` executable,
-which SweetPea publishes builds of:
+If you have no package manager to hand, or you want the `#'unigen` sampling
+strategy, one script covers both binaries:
 
     sh tools/install-samplers.sh
 
-That installs into `~/.local` without `sudo`, keeps each binary beside the
-libraries it loads through `@executable_path`, clears macOS quarantine, and
-leaves an existing `cryptominisat5` alone. Nothing else needs it --- the test
-suite reports that module skipped when it is absent.
+It installs `unigen` and `cmsgen`, and installs a `cryptominisat5` from the
+same archive **only if you do not already have one** --- so on a machine with nothing on it,
+this and Racket are all you need, and on a machine with Homebrew's solver it
+leaves that alone rather than shadowing it.
+
+It installs into `~/.local` without `sudo` (set `PREFIX=/usr/local` to go
+system-wide), keeps each binary beside the libraries it loads through
+`@executable_path`, clears macOS quarantine, verifies the result runs, and
+tells you if the bin directory is not on your `PATH`.
+
+None of this is needed for `#'iterate`, `#'uniform` or `#'random` if you
+already have a solver --- and `tests/unigen.rhm` and `tests/cmsgen.rhm` report
+themselves skipped when their binary is absent, so the suite stays green
+without them.
 
     git clone https://github.com/orpheus92/Sweetpea_Rhombus.git
     cd Sweetpea_Rhombus
@@ -117,7 +127,7 @@ in the guide under *Running everything*.
     constraints.rhm   the requirement vocabulary and the constraints
     synthesize.rhm    geometry, encoding, solving, decoding, sampling, printing
     examples/         28 runnable designs
-    tests/            28 test modules plus 8 must-fail designs
+    tests/            29 test modules plus 8 must-fail designs
     scribblings/      the guide and reference, in Scribble
 
 ## License

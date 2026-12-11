@@ -43,8 +43,11 @@
  @rhombus(strategy) is @rhombus(#'iterate), @rhombus(#'random) or
  @rhombus(#'uniform); anything else is an error that names the three.
  @rhombus(#'uniform) enumerates every sequence before drawing, so it also
- takes @rhombus(~uniform_cap) (default 20000) and refuses rather than grinding
- when a design exceeds it. Returns fewer sequences than asked for,
+ takes @rhombus(~uniform_cap) (default 20000) and refuses a design with more
+ sequences than that. Note what refusing costs: finding out that a design
+ exceeds the cap means enumerating the cap, so the refusal arrives after
+ @rhombus(~uniform_cap) solver calls, not instead of them. There is no cheaper
+ way to count without a model counter. Returns fewer sequences than asked for,
  including none, when the design admits fewer.
 
  @rhombus(#'unigen) is SweetPea's @tt{UniGen}: approximately uniform, and the
@@ -58,22 +61,42 @@
  defaults are @tt{ε=0.8} and @tt{δ=0.2}, so below the enumeration cap
  @rhombus(#'uniform) is the better answer.
 
- Both of those write a @deftech{sampling set} into the CNF --- the DIMACS
- @tt{c ind} convention --- naming the variables a sequence is actually made of.
- That is load-bearing rather than a refinement. One sequence can have many
- assignments to the encoding machinery, and the cardinality bounds are the
- worst of it: the sequential counter behind @rhombus(at_most_k) is
- implications only, so a counter variable may be true without being forced.
- Enumerated for four atoms at @tt{k=2}, the eleven projected solutions are
- encoded by 1, 3, 4 and 12 assignments respectively --- and the spread is
- systematic, favouring the solutions with fewer atoms true. Every design has
- cardinality bounds, since @rhombus(crossed) emits one per combination.
+ The CNF carries a @deftech{sampling set} --- the DIMACS @tt{c ind}
+ convention --- naming the variables a sequence is made of, and UniGen honours
+ it. One sequence can have several assignments to the encoding machinery,
+ because the sequential counter behind @rhombus(at_most_k) is implications
+ only, so a counter variable may be true without being forced. A sampler
+ drawing over whole assignments weights each sequence by how many assignments
+ encode it.
 
- @rhombus(#'cmsgen) is therefore @bold{refused}, with its reason. CMSGen takes
- no sampling set --- @tt{--samples}, @tt{--seed} and @tt{--samplefile} are its
- whole interface --- so it samples assignments rather than sequences, and by
- the measurement above that is not nearly the same thing. It is better to
- refuse than to return a skew nobody would see.
+ That only skews a sample where that number @italic{varies} between
+ sequences --- and so far it does not. @tt{tests/cmsgen.rhm} measures CMSGen
+ against UniGen over 600 draws each on two designs: a plain crossing, and a
+ @rhombus(latin_square), which was the case predicted to diverge because its
+ @rhombus(Choice) family could give one sequence more explanations than
+ another. Neither showed a difference, and the runs were sensitive enough to
+ show one: a sequence with twice the encodings of its peers would land near
+ 133 against 67 in the second design, where the whole observed range was
+ 64–83. The likely reason is that these constraints are symmetric across
+ solutions, so every solution has the same number of encodings and weighting
+ by them changes nothing.
+
+ The sampling set is therefore cheap insurance rather than a demonstrated fix:
+ it costs nothing, it is right in principle, and it removes the question.
+
+ @rhombus(#'cmsgen) is SweetPea's @tt{CMSGen}, and takes @bold{no} sampling
+ set --- @tt{--samples}, @tt{--seed} and @tt{--samplefile} are its whole
+ interface --- so it draws uniformly over assignments rather than over
+ sequences. It is the one strategy here that promises nothing: SweetPea's own
+ docstring says it "might be uniform" and that the lack of correlation "would
+ need to be checked independently". @tt{tests/cmsgen.rhm} does check it, on a
+ design whose 24 sequences can be enumerated, and prints the spread it
+ actually produced beside UniGen's on the same design --- measured rather than
+ argued, because whether the slack above survives in a whole design, where the
+ other constraints interact, is an empirical question.
+
+ If you want a uniform sample and the design is small enough to enumerate,
+ @rhombus(#'uniform) is exactly uniform and needs no binary at all.
 
 }
 

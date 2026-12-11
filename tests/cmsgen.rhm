@@ -1,0 +1,174 @@
+#lang rhombus
+// `~strategy: #'cmsgen` -- SweetPea's CMSGen.
+//
+// This module checks nothing unless `cmsgen` is on PATH, so the suite stays
+// green without it. `sh tools/install-samplers.sh` installs it.
+//
+// CMSGen is the one strategy here that promises nothing. SweetPea's own
+// docstring says it "might be uniform" and that the lack of correlation
+// "would need to be checked independently" -- so this module checks it,
+// against the same design `tests/unigen.rhm` uses, where the whole set of 24
+// sequences can be enumerated and the even share is known exactly.
+//
+// There is a specific reason to look. CMSGen takes no sampling set, so it
+// draws uniformly over whole ASSIGNMENTS, and one sequence can have several:
+// the sequential counter behind a cardinality bound is implications only, so
+// a counter variable may be true without being forced. Enumerated in
+// isolation for 4 atoms at k=2, that encoding gives the eleven projected
+// solutions 1, 3, 4 and 12 assignments respectively.
+//
+// But that only skews a sample when the number VARIES between sequences.
+// Two designs are measured below: a plain crossing, and a `latin_square`,
+// which was predicted to diverge because its Choice family could give one
+// sequence more explanations than another. Neither has, so far, and these
+// runs are sensitive enough to show it -- a sequence carrying twice the
+// encodings of its peers would land near 133 against 67 in the second
+// design, against an observed range of 64..83.
+//
+// The likely reason is that these constraints are symmetric across
+// solutions: every solution has the same shape, so the counter has the same
+// room in each, and weighting by encodings weights everything equally.
+//
+// What this module ASSERTS is soundness: every sample is a real sequence of
+// this design, and none falls outside the enumerated set. The spread is
+// measured and printed rather than asserted, because CMSGen makes no promise
+// to hold it to.
+import:
+  rhombus/subprocess
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+fun note(label): println("  --    " ++ label)
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+
+experiment plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+
+factor a2: ["a1", "a2"]
+factor b2: ["b1", "b2"]
+
+experiment square:
+  ~design: [a2, b2]
+  ~cross: [a2, b2]
+  ~constraints: [latin_square([a2, b2])]
+
+let draws = 600
+
+fun spread_of(seqs):
+  let tally:
+    for values(m = {}) (s in seqs):
+      m ++ { s: (m.get(s, 0)) + 1 }
+  let lo:
+    for values(n = 99999) (k in tally.keys()): if tally[k] < n | tally[k] | n
+  let hi:
+    for values(n = 0) (k in tally.keys()): if tally[k] > n | tally[k] | n
+  [tally.keys().length(), lo, hi]
+
+fun run_checks():
+  let all = synthesize_trials(plan, 40, ~strategy: #'iterate, ~solver: S)
+  let known = for List (s in all): to_string(s)
+  let r1 = all.length() == 24
+  report("the design has 24 sequences, by enumeration", r1)
+
+  let got = synthesize_trials(plan, draws, ~strategy: #'cmsgen, ~solver: S)
+  let r2 = got.length() == draws
+  report("cmsgen returned the number asked for: " ++ to_string(got.length()),
+         r2)
+
+  // Soundness: every sample is a sequence of THIS design. CMSGen's models
+  // carry the machinery variables too, so this also checks that decoding
+  // reads past them correctly.
+  let r3:
+    for values(ok = #true) (s in got):
+      ok && s.length() == 4 && check_sequence(plan, s) == []
+  report("every sample is a sequence the checker accepts", r3)
+
+  let r4:
+    for values(ok = #true) (s in got): ok && known.contains(to_string(s))
+  report("no sample falls outside the enumerated 24", r4)
+
+  // Measured, not asserted.
+  let c = spread_of(got)
+  let even = draws / 24
+  println("")
+  note("how evenly each sampler drew, " ++ to_string(draws) ++ " draws over "
+          ++ "24 sequences (an even share is " ++ to_string(even) ++ ")")
+  note("  cmsgen: " ++ to_string(c[0]) ++ " distinct, " ++ to_string(c[1])
+          ++ " to " ++ to_string(c[2]) ++ " times each")
+  if subprocess.find_executable_path("unigen")
+  | let u = spread_of(synthesize_trials(plan, draws, ~strategy: #'unigen,
+                                        ~solver: S))
+    note("  unigen: " ++ to_string(u[0]) ++ " distinct, " ++ to_string(u[1])
+           ++ " to " ++ to_string(u[2]) ++ " times each")
+  | note("  unigen: not installed, so not compared")
+  note("cmsgen promises nothing about this; unigen promises each sequence")
+  note("within 1.8x of its share, four runs in five. Below the enumeration")
+  note("cap, ~strategy: #'uniform is exactly uniform and needs no binary.")
+  println("")
+
+  // ---------------------------------------------------------------------
+  // The case where sampling assignments COULD part company with sampling
+  // sequences. Skew needs the number of assignments per sequence to VARY
+  // between sequences; if every sequence has the same number, drawing
+  // assignments evenly draws sequences evenly too. In a plain crossing every
+  // solution has the same shape -- one level per factor per trial, each
+  // combination once -- so the counter variables have the same room in each,
+  // and the measurement above finds nothing.
+  //
+  // `latin_square` is different. It hands the cycle's starting point to the
+  // solver as a `Choice` family, and a sequence that two starting points
+  // explain has twice the assignments of one that only a single start
+  // explains. That is multiplicity which genuinely differs per sequence, so
+  // it is the place to look.
+  let sq_all = synthesize_trials(square, 60, ~strategy: #'iterate, ~solver: S)
+  let sq_cms = spread_of(synthesize_trials(square, draws, ~strategy: #'cmsgen,
+                                           ~solver: S))
+  println("")
+  note("the same for a design with a Choice family (latin_square) -- the")
+  note("case predicted to diverge, because one sequence there could have")
+  note("more encodings than another. A sequence with twice the encodings")
+  note("of its peers would land near 133 against 67:")
+  note("  " ++ to_string(sq_all.length()) ++ " sequences, an even share is "
+          ++ to_string(draws / sq_all.length()))
+  note("  cmsgen: " ++ to_string(sq_cms[0]) ++ " distinct, "
+          ++ to_string(sq_cms[1]) ++ " to " ++ to_string(sq_cms[2])
+          ++ " times each")
+  if subprocess.find_executable_path("unigen")
+  | let sq_ug = spread_of(synthesize_trials(square, draws,
+                                            ~strategy: #'unigen, ~solver: S))
+    note("  unigen: " ++ to_string(sq_ug[0]) ++ " distinct, "
+           ++ to_string(sq_ug[1]) ++ " to " ++ to_string(sq_ug[2])
+           ++ " times each")
+  | note("  unigen: not installed, so not compared")
+
+  // soundness again, on that design
+  let sq_known = for List (s in sq_all): to_string(s)
+  let r5:
+    for values(ok = #true) (s in synthesize_trials(square, 60,
+                                                   ~strategy: #'cmsgen,
+                                                   ~solver: S)):
+      ok && check_sequence(square, s) == [] && sq_known.contains(to_string(s))
+  println("")
+  report("cmsgen is sound on a design with a Choice family too", r5)
+
+  let results = [r1, r2, r3, r4, r5]
+  let bad: for values(n = 0) (x in results): if x | n | n + 1
+  println(if bad == 0
+          | "cmsgen samples soundly; how evenly is printed above, not asserted"
+          | to_string(bad) ++ " FAILED")
+
+fun skipped():
+  println("  --    cmsgen is not on PATH, so nothing here was checked")
+  println("        install it: sh tools/install-samplers.sh")
+  println("")
+  println("cmsgen not installed; skipped")
+
+if subprocess.find_executable_path("cmsgen")
+| run_checks()
+| skipped()

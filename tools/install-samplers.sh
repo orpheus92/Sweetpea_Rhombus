@@ -1,7 +1,8 @@
 #!/bin/sh
 # Install the solver binaries Sweetpea_Rhombus can use.
 #
-#   unigen          needed only by ~strategy: #'unigen
+#   unigen          needed by ~strategy: #'unigen
+#   cmsgen          needed by ~strategy: #'cmsgen
 #   cryptominisat5  needed by #'iterate and #'uniform, and installed here only
 #                   if you do not already have one
 #
@@ -84,6 +85,7 @@ wrap() {
 
 echo "Installed:"
 wrap unigen
+wrap cmsgen
 
 # Only if there is no solver already: a wrapper earlier on PATH than your
 # package manager's would silently replace the solver the rest of the suite
@@ -95,16 +97,13 @@ else
   wrap cryptominisat5
 fi
 
-# cmsgen ships in the same archive and is deliberately not installed: it takes
-# no sampling set, so it cannot be told to be uniform over sequences rather
-# than over whole assignments. ~strategy: #'cmsgen says so and refuses.
-
 # ------------------------------------------------------------------ verify
-if "$BINDIR/unigen" --help >/dev/null 2>&1; then
-  echo "unigen runs."
+if "$BINDIR/unigen" --help >/dev/null 2>&1 \
+   && "$BINDIR/cmsgen" --help >/dev/null 2>&1; then
+  echo "unigen and cmsgen run."
 else
   echo "" >&2
-  echo "unigen installed but would not run. On macOS this is usually" >&2
+  echo "A sampler installed but would not run. On macOS this is usually" >&2
   echo "Gatekeeper refusing an unsigned binary: open it once from Finder," >&2
   echo "or run  spctl --add $LIBDIR/unigen" >&2
   exit 1

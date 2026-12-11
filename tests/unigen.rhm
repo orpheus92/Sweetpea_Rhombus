@@ -6,19 +6,18 @@
 // green on a machine that has not installed it. Binaries for every platform
 // are released at https://github.com/sweetpea-org/unigen-exe.
 //
-// The part that needed care is not the invocation but the SAMPLING SET, and
-// it is load-bearing rather than a refinement. A sequence is made of the Lev
-// variables; everything after them is machinery, and one sequence can have
-// many machine assignments. The cardinality bounds are the worst of it: the
-// sequential counter behind `at_most_k` is implications only, so a counter
-// variable may be true without being forced. Enumerated for 4 atoms at k=2,
-// the eleven projected solutions are encoded by 1, 3, 4 and 12 assignments --
-// and the spread is systematic, favouring the ones with fewer atoms true.
+// The part that needed care is not the invocation but the SAMPLING SET. A
+// sequence is made of the Lev variables; everything after them is machinery,
+// and one sequence can have several machine assignments, because the
+// sequential counter behind `at_most_k` is implications only. A sampler
+// drawing over whole assignments weights each sequence by how many
+// assignments encode it.
 //
-// So a sampler drawing over whole assignments is not sampling sequences.
 // `write_cnf` writes the Lev variables as DIMACS `c ind` lines and UniGen
-// honours them, which is checked below. CMSGen has no such option, which is
-// why #'cmsgen is refused rather than provided.
+// honours them, so what comes back is projected and `decode` reads it like
+// any other model. Whether the projection changes the DISTRIBUTION depends on
+// the design -- `tests/cmsgen.rhm` measures that against CMSGen, which has no
+// such option -- but asking for it costs nothing, so we ask.
 import:
   rhombus/subprocess
   "../sweetpea.rhm" open
@@ -38,6 +37,12 @@ factor size: ["small", "large"]
 experiment plan:
   ~design: [color, size]
   ~cross: [color, size]
+
+// 8 trials, 40,320 sequences -- past what #'uniform will enumerate
+factor task: ["go", "stop"]
+experiment big:
+  ~design: [color, size, task]
+  ~cross: [color, size, task]
 
 fun caught(thunk):
   try:
@@ -85,14 +90,67 @@ fun run_checks():
       && (for values(ok = #true) (s in tight): ok && check_sequence(plan, s) == [])
   report("~epsilon is passed through and the samples are still sound", r6)
 
-  let msg = caught(fun (): synthesize_trials(plan, 5, ~strategy: #'cmsgen,
+  // How evenly it actually draws. Nothing measured this before, which was a
+  // gap worth closing given the argument above: the sampling set is only
+  // worth having if what comes out is in fact spread over sequences.
+  //
+  // The bounds are loose on purpose. UniGen promises approximate uniformity --
+  // with its defaults a sequence may legitimately come up 1.8x more or 0.56x
+  // less often than its share -- so a chi-square at p<0.05 would fail
+  // honestly from time to time, and a test that cries wolf gets ignored.
+  // These bounds pass comfortably under that guarantee and would still catch
+  // gross skew.
+  let many = synthesize_trials(plan, 600, ~strategy: #'unigen, ~solver: S)
+  let tally:
+    for values(m = {}) (s in many):
+      m ++ { s: (m.get(s, 0)) + 1 }
+  let seen_all = tally.keys().length() == 24
+  let lo:
+    for values(n = 999) (k in tally.keys()): if tally[k] < n | tally[k] | n
+  let hi:
+    for values(n = 0) (k in tally.keys()): if tally[k] > n | tally[k] | n
+  let r8 = seen_all && lo >= 5 && hi <= 100
+  report("600 draws land on all 24 sequences, " ++ to_string(lo) ++ " to "
+           ++ to_string(hi) ++ " times each (25 would be even)", r8)
+
+  // ~sampler names the executable, so a different build can be pointed at.
+  // A name that is not there says so, and says how to get one, rather than
+  // failing somewhere inside the parse.
+  let msg = caught(fun (): synthesize_trials(plan, 5, ~strategy: #'unigen,
+                                             ~sampler: "no-such-sampler",
                                              ~solver: S))
-  let r7 = msg && to_string(msg).contains("sampling set")
-  report("#'cmsgen is refused, and says why", r7)
+  let r7 = msg && to_string(msg).contains("not found on PATH")
+             && to_string(msg).contains("install-samplers")
+  report("~sampler names the binary, and a missing one is reported", r7)
   when !r7
   | println("          got " ++ (if msg | to_string(msg) | "no error"))
 
-  let results = [r1, r2, r3, r4, r5, r6, r7]
+  // ---------------------------------------------------------------------
+  // The design UniGen is FOR. Everything above is small enough to enumerate,
+  // which is how it could be checked against ground truth -- but it also
+  // means none of it exercised the reason UniGen exists. Crossing three
+  // two-level factors gives 8 trials and 8! = 40,320 sequences: #'iterate
+  // would take 40,320 solver calls to exhaust, and #'uniform refuses it --
+  // though only after enumerating its cap, so that refusal is not asserted
+  // here, because waiting for 20,001 solver calls is not a unit test.
+  //
+  // This also puts the sampling set past one line: 8 trials x 6 levels is 48
+  // Lev variables, which `ind_lines` splits into three `c ind` lines.
+  let big_draws = synthesize_trials(big, 30, ~strategy: #'unigen, ~solver: S)
+  let r10:
+    big_draws.length() == 30
+      && (for values(ok = #true) (s in big_draws):
+            ok && s.length() == 8 && check_sequence(big, s) == [])
+  report("#'unigen samples a design too big to enumerate: 30 sound"
+           ++ " sequences of 40,320", r10)
+
+  // 30 draws from 40,320 sequences should essentially never repeat
+  let big_seen = distinct(for List (s in big_draws): to_string(s))
+  let r11 = big_seen.length() >= 25
+  report("and they are spread, not repeated: " ++ to_string(big_seen.length())
+           ++ " distinct of 30", r11)
+
+  let results = [r1, r2, r3, r4, r5, r6, r7, r8, r10, r11]
   let bad: for values(n = 0) (x in results): if x | n | n + 1
   println("")
   println(if bad == 0

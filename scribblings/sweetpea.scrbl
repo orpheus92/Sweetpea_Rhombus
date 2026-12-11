@@ -63,11 +63,14 @@ DIMACS CNF and answers @tt{s SATISFIABLE} will do --- @tt{minisat} and
 SweetPea shells out to the same CryptoMiniSAT executable, so if SweetPea
 already runs, a solver is already installed.
 
-@subsection{The UniGen sampler}
+@subsection{The sampling binaries}
 
-@rhombus(~strategy: #'unigen) needs the @tt{unigen} executable. SweetPea
-publishes builds of it for macOS and Linux, and this repository has a script
-that fetches the right one:
+@rhombus(#'unigen) and @rhombus(#'cmsgen) need the @tt{unigen} and
+@tt{cmsgen} executables. SweetPea publishes builds of both for macOS and
+Linux, and this repository has a script that fetches the right ones. The same
+script installs a @tt{cryptominisat5} from the same archive if you do not
+already have one, so on a machine with nothing installed this and Racket are
+the whole setup:
 
 @verbatim{
   sh tools/install-samplers.sh
@@ -88,11 +91,10 @@ in one go rather than one refusal at a time.
 
 If you already have a @tt{cryptominisat5}, the script leaves it alone rather
 than shadowing it; if you have none, it installs the one from the same archive.
-It does not install @tt{cmsgen}, which ships alongside: see
-@secref("reference") for why that sampler is refused rather than provided.
 
-None of this is needed unless you want @rhombus(#'unigen). @tt{tests/unigen.rhm}
-reports itself skipped when the executable is absent, and the suite stays
+None of this is needed unless you want @rhombus(#'unigen) or
+@rhombus(#'cmsgen). @tt{tests/unigen.rhm} and @tt{tests/cmsgen.rhm} report
+themselves skipped when their executable is absent, and the suite stays
 green.
 
 To install this library itself, from a checkout:
@@ -814,10 +816,10 @@ does not have. That case used to pass silently when the sequence was too
   bash tests/run-tests.sh
 }
 
-Three groups in one go: 28 test modules, 8 designs that must @italic{fail} to
-compile, and a smoke run of all 28 examples. @tt{tests/unigen.rhm} checks
-nothing and reports itself skipped unless the @tt{unigen} executable is on
-@tt{PATH}, so the suite stays green without it. The examples are built with
+Three groups in one go: 29 test modules, 8 designs that must @italic{fail} to
+compile, and a smoke run of all 28 examples. @tt{tests/unigen.rhm} and
+@tt{tests/cmsgen.rhm} check nothing and report themselves skipped unless their
+executable is on @tt{PATH}, so the suite stays green without them. The examples are built with
 @tt{raco make} first; without that they run from whatever
 @tt{examples/compiled/} holds, which after a library change is the previous
 version, and the suite then passes against code that is no longer there.

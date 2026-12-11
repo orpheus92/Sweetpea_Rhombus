@@ -53,8 +53,10 @@ for f in *.rhm; do
     echo "FAIL  $f"
     if [ $status -ne 0 ]; then
       # it crashed or would not compile: the reason is on stderr, and it need
-      # not contain any of the words a reporting failure uses
-      tail -6 "$err_file" | sed 's/^/        /'
+      # not contain any of the words a reporting failure uses. The MESSAGE
+      # comes first and the "context..." backtrace after it, so show the head
+      # -- the tail is the part that says least.
+      head -6 "$err_file" | sed 's/^/        /'
     else
       echo "$out" | grep -E "FAIL|BAD |NOT consistent" | head -5 | sed 's/^/        /'
     fi
@@ -83,7 +85,7 @@ if [ "$1" != "--no-examples" ]; then
       echo "ok    $(basename "$f")"
     else
       echo "FAIL  $(basename "$f")"
-      echo "$err" | tail -6 | sed 's/^/        /'
+      echo "$err" | head -6 | sed 's/^/        /'
       fail=1
     fi
   done
