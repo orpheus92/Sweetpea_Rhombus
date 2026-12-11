@@ -1,0 +1,82 @@
+#lang rhombus
+// Relaxing a design that has no solution.
+//
+// SweetPea relaxes by stepping one constraint's `k` inside the solver loop,
+// then telling you afterwards what it settled on. The design that ran is then
+// not the design you wrote.
+//
+// Here relaxing hands back a DESIGN: the same experiment with fewer
+// constraints. You can print it, synthesize from it, check sequences against
+// it, export it, or relax it again -- it is an experiment like any other, and
+// the encoder and the checker still come from its one declaration.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+
+// Four trials. The two pins put red in trials 0 and 1; no_repeats(color)
+// forbids exactly that. As written, the design is impossible.
+experiment plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~constraints: [no_repeats(color), no_repeats(size),
+                 pin(0, color, "red"), pin(1, color, "red")]
+
+let S = "cryptominisat5"
+
+fun show(label, exp, n):
+  println(label)
+  let got = synthesize_trials(exp, n, ~strategy: #'iterate, ~solver: S)
+  if got.length() == 0
+  | println("   no sequence satisfies this")
+  | for (s in got):
+      let line:
+        for values(acc = "") (t in s): acc ++ " " ++ t[0] ++ "/" ++ t[1]
+      println("  " ++ line)
+  println("")
+
+println("The constraints, as declared:")
+for (c in plan.constraints):
+  println("   " ++ c.name)
+println("")
+
+show("As written:", plan, 3)
+
+// `~drop` is what you are willing to lose, in the order you would lose it.
+// The design is tried whole first, then without the first, and so on.
+let r = relax(plan, ~drop: [no_repeats(color), no_repeats(size)], ~solver: S)
+
+println("Relaxed. Given up: " ++ to_string(r.dropped))
+println("What is left:")
+for (c in r.plan.constraints):
+  println("   " ++ c.name)
+println("")
+
+show("The relaxed design:", r.plan, 3)
+
+// The relaxed design is a design, so everything works on it -- including the
+// checker, which judges a sequence against what the design now says.
+let seq = synthesize_trials(r.plan, 1, ~strategy: #'iterate, ~solver: S)[0]
+println("Checking that sequence against the relaxed design: "
+          ++ to_string(check_sequence(r.plan, seq)))
+println("...and against the design as written:      "
+          ++ to_string(check_sequence(plan, seq)))
+for (m in mismatches(plan, seq)):
+  println("     " ++ m.name ++ " at trials " ++ to_string(m.trials))
+println("")
+
+// The original is untouched. Relaxing built another design; it did not edit
+// this one.
+println("The design as written still has "
+          ++ to_string(plan.constraints.length()) ++ " constraints and "
+          ++ to_string(synthesize_trials(plan, 1, ~strategy: #'iterate,
+                                         ~solver: S).length())
+          ++ " solutions.")
+
+// The order you offer them in decides what is given up.
+let r2 = relax(plan, ~drop: [no_repeats(size), no_repeats(color)], ~solver: S)
+println("Offered in the other order, it gives up " ++ to_string(r2.dropped)
+          ++ " instead.")

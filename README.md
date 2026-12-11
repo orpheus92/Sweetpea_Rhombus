@@ -59,6 +59,16 @@ Homebrew checksum problem and why conda's Racket will not work, are in the
 Installation section of the guide,
 [`scribblings/sweetpea.scrbl`](scribblings/sweetpea.scrbl).
 
+The `#'unigen` sampling strategy additionally needs the `unigen` executable,
+which SweetPea publishes builds of:
+
+    sh tools/install-samplers.sh
+
+That installs into `~/.local` without `sudo`, keeps each binary beside the
+libraries it loads through `@executable_path`, clears macOS quarantine, and
+leaves an existing `cryptominisat5` alone. Nothing else needs it --- the test
+suite reports that module skipped when it is absent.
+
     git clone https://github.com/orpheus92/Sweetpea_Rhombus.git
     cd Sweetpea_Rhombus
     racket examples/pilot.rhm
@@ -102,11 +112,12 @@ in the guide under *Running everything*.
 
 ## Layout
 
+    tools/            install-samplers.sh, which fetches unigen
     sweetpea.rhm      the notation: factor, experiment, derived levels
     constraints.rhm   the requirement vocabulary and the constraints
     synthesize.rhm    geometry, encoding, solving, decoding, sampling, printing
-    examples/         27 runnable designs
-    tests/            26 test modules plus 8 must-fail designs
+    examples/         28 runnable designs
+    tests/            28 test modules plus 8 must-fail designs
     scribblings/      the guide and reference, in Scribble
 
 ## License

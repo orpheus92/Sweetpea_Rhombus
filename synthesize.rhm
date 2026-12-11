@@ -19,6 +19,9 @@ export:
   check_sequence
   mismatches
   Mismatch
+  relax
+  Relaxed
+  without_constraints
   count_sequences
   geometry_of
   numbering      // exposed so examples can show the encoding
@@ -595,12 +598,46 @@ fun reqs_to_cnf(reqs :: List, var_of, fresh :: Int):
     let (cls, f2) = cnf_of(r, var_of, f)
     values(acc ++ cls, f2)
 
+// The variables a sequence is made of. `decode` reads the Lev variables and
+// nothing else: everything after them -- the Comb variables, the Tseitin
+// variables for `All`, the counter variables behind a cardinality bound, the
+// Choice families -- is encoding machinery. They are numbered first, so the
+// set is a prefix.
+fun n_lev_vars(geom :: Geom) :: Int:
+  geom.n_trials * sum(geom.counts)
+
+// DIMACS's sampling set, which says WHICH variables a uniform sampler should
+// be uniform over. This is not a refinement; without it a "uniform" sampler is
+// wrong here, and badly.
+//
+// Several assignments to the machinery can describe one sequence. The
+// cardinality bounds are the worst of it: `at_most_k` is a sequential counter
+// whose clauses are implications only, so a counter variable may be true
+// without being forced. Enumerated for 4 atoms with k=2, the eleven projected
+// solutions are encoded by 1, 3, 4 and 12 assignments respectively -- a 12x
+// spread, systematically favouring the solutions with FEWER atoms true. Every
+// design has cardinality bounds, because `crossed` emits one per combination.
+// A Choice family adds multiplicity of its own on top.
+//
+// So a sampler drawing over whole assignments does not sample sequences at
+// all. `c` is a comment, so a solver that does not know the convention ignores
+// the line.
+fun ind_lines(n :: Int) :: List:
+  let per = 20
+  for List (b in 0..((n + per - 1) div per)):
+    let stop = if (b * per + per) < n | b * per + per | n
+    let body:
+      for values(acc = "") (v in (b * per + 1)..(stop + 1)): acc ++ to_string(v) ++ " "
+    "c ind " ++ body ++ "0"
+
 fun write_cnf(geom, var_of, n_vars, reqs, blocking, path) :: Void:
   let (from_reqs, next_fresh) = reqs_to_cnf(reqs, var_of, n_vars + 1)
   let all = comb_definition(geom, var_of) ++ from_reqs ++ blocking
   let out = Port.Output.open_file(path, ~exists: #'truncate)
   Port.Output.using out:
     println("p cnf " ++ to_string(next_fresh - 1) ++ " " ++ to_string(all.length()))
+    for (l in ind_lines(n_lev_vars(geom))):
+      println(l)
     for (cl in all):
       let line:
         for values(s = "") (v in cl): s ++ to_string(v) ++ " "
@@ -634,10 +671,65 @@ fun solve(cnf_path :: String, solver :: String):
       let v_lines = text.split("\n").filter(~keep: fun (l): l.length() > 0 && l[0] == Char"v")
       let toks:
         for values(acc = []) (l in v_lines): acc ++ l.split().drop(1)
-      let model = toks.map(fun (t): String.to_int(t)).filter(~keep: fun (v): v && v != 0)
+      // `maybe_to_int`: `to_int` throws rather than returning #false, which
+      // would make the guard below unreachable and a solver that prints
+      // anything unexpected on a `v` line a crash instead of a clear error.
+      let parsed: for List (t in toks): String.maybe_to_int(t)
+      let model = parsed.filter(~keep: fun (v): v && v != 0)
       when model.length() == 0
       | error("synthesize_trials: solver said SATISFIABLE but returned no model")
       model
+
+// UniGen prints one model per line, the sampling set only, terminated by 0,
+// among `c` comment lines. Two quirks, both found by running it:
+//
+//  * it returns AT LEAST as many models as asked for, sometimes more;
+//  * when it discovers the design has few enough solutions to count exactly,
+//    it prints that whole set first and says "we found only N" -- those N
+//    lines are the enumeration, not samples, and have to be skipped.
+fun unigen_models(text :: String, count :: Int) :: List:
+  let lines = text.split("\n")
+  let marker = "we found only "
+  // `maybe_to_int`, not `to_int`: the latter THROWS on a token that is not an
+  // integer, and most of what UniGen prints is prose.
+  let skip:
+    for values(n = 0) (l in lines):
+      let parts = l.split(marker)
+      if parts.length() > 1
+      | let num = String.maybe_to_int(parts[1].split(",")[0])
+        if num | num | n
+      | n
+  let sols:
+    for values(acc = []) (l in lines):
+      let toks = l.split()
+      let nums: for List (t in toks): String.maybe_to_int(t)
+      let all_ints:
+        for values(b = #true) (v in nums): b && (v || v == 0)
+      if nums.length() > 1 && all_ints
+      | List.add(acc, nums.filter(~keep: fun (v): v != 0))
+      | acc
+  let after = if skip < sols.length() | sols.drop(skip) | []
+  if after.length() > count | after.take(count) | after
+
+fun run_unigen(cnf_path :: String, count :: Int, exe :: String,
+               epsilon, delta) :: List:
+  when !subprocess.find_executable_path(exe)
+  | error("synthesize_trials: sampler not found on PATH: " ++ exe
+            ++ "\n  binaries for every platform are released at"
+            ++ " https://github.com/sweetpea-org/unigen-exe"
+            ++ "\n  or use ~strategy: #'uniform, which is exactly uniform"
+            ++ " below its enumeration cap")
+  let out_path = cnf_path ++ ".ug"
+  let out = Port.Output.open_file(out_path, ~exists: #'truncate)
+  let flags:
+    let e = if epsilon | ["--epsilon=" ++ to_string(epsilon)] | []
+    let d = if delta | ["--delta=" ++ to_string(delta)] | []
+    ["--samples=" ++ to_string(count),
+     "--seed=" ++ to_string(math.random(999999999))] ++ e ++ d
+  let sp = subprocess.run(exe, ~out: out, ~err: #'pipe, & (flags ++ [cnf_path]))
+  sp.wait()
+  out.close()
+  unigen_models(read_all(out_path), count)
 
 // ------------------------------------------------------------- decoding
 fun decode(geom :: Geom, var_of, model :: List) :: List:
@@ -1172,6 +1264,66 @@ fun count_sequences(exp :: Experiment) :: Int:
   factorial(geometry_of(exp).n_trials)
 
 
+// ------------------------------------------------------------- relaxation
+// SweetPea relaxes a design by stepping one constraint's `k` inside the solver
+// loop and reporting afterwards what it settled on. That makes the design that
+// ran different from the design that was written, which is the one thing this
+// implementation is built not to allow.
+//
+// Here relaxing produces a DESIGN: the same experiment with fewer constraints.
+// It is an ordinary experiment, declared the way any other is, so the encoder
+// and the checker still derive from one declaration -- and the relaxed design
+// can be printed, checked, exported and re-relaxed like any other. Nothing
+// learns a second meaning for a constraint; a constraint is simply absent.
+// `plan` is the relaxed design, not `experiment`: that name belongs to the
+// macro that declares one, and a field is not worth the collision.
+class Relaxed(plan, dropped)
+
+fun without_constraints(exp :: Experiment, names :: List) :: Experiment:
+  let kept:
+    for values(acc = []) (c in exp.constraints):
+      if names.contains(c.name) | acc | List.add(acc, c)
+  Experiment(exp.name, exp.design, exp.cross, kept, exp.within, exp.in_order,
+             exp.min_trials, exp.cover, exp.complete_crossing, exp.mode,
+             exp.alignment, exp.continuous_factors)
+
+// The first design down the ladder that has a solution. `~drop` is the
+// constraints the caller is willing to lose, IN THE ORDER they should be
+// given up: the design is tried whole, then without the first, then without
+// the first two, and so on. That is a ladder the caller declared rather than a
+// search for a smallest set to drop, which would be exponential and would also
+// take the choice away from them.
+//
+// If even the fully relaxed design has no solution it is the one returned, and
+// synthesizing from it gives no sequences -- the same answer any impossible
+// design gives.
+fun relax(exp :: Experiment, ~drop: droppable :: List,
+          ~solver: solver :: String = "cryptominisat5",
+          ~tmp: tmp :: String = "/tmp/sp_r.cnf") :: Relaxed:
+  for (c in droppable):
+    let present:
+      for values(b = #false) (d in exp.constraints): b || d.name == c.name
+    when !present
+    | error("relax: `" ++ c.name ++ "` is not one of this design's"
+              ++ " ~constraints, so it cannot be given up")
+  fun has_solution(e):
+    synthesize_trials(e, 1, ~strategy: #'iterate, ~solver: solver,
+                      ~tmp: tmp).length() > 0
+  let ladder:
+    for List (k in 0..(droppable.length() + 1)):
+      for List (c in droppable.take(k)): c.name
+  let found:
+    for values(best = #false) (names in ladder):
+      if best
+      | best
+      | let candidate = without_constraints(exp, names)
+        if has_solution(candidate) | Relaxed(candidate, names) | #false
+  if found
+  | found
+  | let all_names: for List (c in droppable): c.name
+    Relaxed(without_constraints(exp, all_names), all_names)
+
+// -------------------------------------------------------- continuous factors
 // --------------------------------------------------- continuous factors
 // A continuous factor is drawn once the discrete sequence exists, which is
 // what SweetPea does too (`block.sample_continuous`, after the solver). None
@@ -1332,7 +1484,10 @@ fun synthesize_trials(exp :: Experiment,
                       ~strategy: strategy :: Symbol = #'iterate,
                       ~solver: solver :: String = "cryptominisat5",
                       ~tmp: tmp :: String = "/tmp/sp_r.cnf",
-                      ~uniform_cap: uniform_cap :: Int = 20000) :: List:
+                      ~uniform_cap: uniform_cap :: Int = 20000,
+                      ~sampler: sampler :: String = "unigen",
+                      ~epsilon: epsilon = #false,
+                      ~delta: delta = #false) :: List:
   let geom = geometry_of(exp)
   // The requirements are built before the numbering, because they are what
   // says which choice families exist and therefore how many variables the
@@ -1370,6 +1525,29 @@ fun synthesize_trials(exp :: Experiment,
         | all.length() == 0: []
         | ~else:
             for List (k in 0..count): all[math.random(all.length())]
+    | #'unigen:
+        // Approximately uniform, and the only strategy here that works above
+        // the enumeration cap. The CNF carries its sampling set, so what it is
+        // uniform over is sequences rather than whole assignments.
+        write_cnf(geom, var_of, n_vars, reqs, [], tmp)
+        let models = run_unigen(tmp, count, sampler, epsilon, delta)
+        for List (m in models): decode(geom, var_of, m)
+    | #'cmsgen:
+        // Deliberately absent, and the reason is not that it was not
+        // written. CMSGen has no sampling-set option -- `--samples`, `--seed`
+        // and `--samplefile` are its whole interface -- so it draws over whole
+        // assignments, machinery included. See `ind_lines` for why that is not
+        // a near-enough answer: this encoding gives one sequence as many as
+        // twelve assignments, and not evenly.
+        error("synthesize_trials: ~strategy: #'cmsgen is not provided."
+                ++ "\n  CMSGen cannot be told which variables to be uniform"
+                ++ " over, so it samples whole ASSIGNMENTS, not sequences."
+                ++ "\n  The counter encoding behind a cardinality bound gives"
+                ++ " one sequence several assignments -- 1, 3, 4 or 12 of them"
+                ++ "\n  for 4 atoms at k=2 -- so sampling assignments favours"
+                ++ " the sequences that happen to have more of them."
+                ++ "\n  Use #'unigen, which takes a sampling set, or"
+                ++ " #'uniform, which is exact below its cap.")
     | ~else: error("synthesize_trials: unknown ~strategy: " ++ to_string(strategy)
-                     ++ "\n  known: #'iterate, #'random, #'uniform")
+                     ++ "\n  known: #'iterate, #'random, #'uniform, #'unigen")
   for List (s in raw): fill_continuous(exp, s)

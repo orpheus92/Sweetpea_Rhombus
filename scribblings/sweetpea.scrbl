@@ -56,12 +56,44 @@ The Homebrew cask occasionally fails with a checksum mismatch, because Racket
 sometimes re-publishes an installer without bumping the version. Installing
 from @tt{https://download.racket-lang.org/} works in that case.
 
-The solver is needed only for the @rhombus(#'iterate) strategy, which is the
-default; @rhombus(#'random) runs without one. Any solver that reads DIMACS CNF
-and answers @tt{s SATISFIABLE} will do --- @tt{minisat} and @tt{picosat} both
-work --- and is named with the @rhombus(~solver) argument. SweetPea shells out
-to the same CryptoMiniSAT executable, so if SweetPea already runs, a solver is
-already installed.
+The solver is needed for @rhombus(#'iterate), which is the default, and for
+@rhombus(#'uniform); @rhombus(#'random) runs without one. Any solver that reads
+DIMACS CNF and answers @tt{s SATISFIABLE} will do --- @tt{minisat} and
+@tt{picosat} both work --- and is named with the @rhombus(~solver) argument.
+SweetPea shells out to the same CryptoMiniSAT executable, so if SweetPea
+already runs, a solver is already installed.
+
+@subsection{The UniGen sampler}
+
+@rhombus(~strategy: #'unigen) needs the @tt{unigen} executable. SweetPea
+publishes builds of it for macOS and Linux, and this repository has a script
+that fetches the right one:
+
+@verbatim{
+  sh tools/install-samplers.sh
+}
+
+It installs into @tt{~/.local} by default --- no @tt{sudo} --- and prints what
+it wrote and whether @tt{~/.local/bin} is on your @tt{PATH}. Set
+@tt{PREFIX=/usr/local} to install system-wide instead.
+
+Two things the script handles that a manual install gets wrong. Each binary
+loads its libraries through @tt{@"@"executable_path}, so it only runs with its
+@tt{.dylib} siblings beside it --- moving @tt{unigen} alone onto your @tt{PATH}
+fails with @italic{Library not loaded}. The script therefore keeps the whole
+folder together and puts a one-line wrapper on the @tt{PATH} instead of a
+symlink, because @tt{@"@"executable_path} resolves next to the real binary. And
+on macOS everything downloaded is quarantined, which it clears for the folder
+in one go rather than one refusal at a time.
+
+If you already have a @tt{cryptominisat5}, the script leaves it alone rather
+than shadowing it; if you have none, it installs the one from the same archive.
+It does not install @tt{cmsgen}, which ships alongside: see
+@secref("reference") for why that sampler is refused rather than provided.
+
+None of this is needed unless you want @rhombus(#'unigen). @tt{tests/unigen.rhm}
+reports itself skipped when the executable is absent, and the suite stays
+green.
 
 To install this library itself, from a checkout:
 
@@ -709,6 +741,34 @@ how often each combination of the factors you name occurs, with its share ---
 SweetPea's @tt{tabulate_experiments}. @rhombus(tabulation) returns the same
 counts as data.
 
+@section{When there is no solution}
+
+A design can ask for more than any sequence can give. Relaxing it produces
+another @italic{design} --- the same experiment with fewer constraints:
+
+@rhombusblock(
+  let r = relax(plan, ~drop: [no_repeats(color), no_repeats(size)])
+  r.dropped                  // ["no_repeats(color)"]
+  synthesize_trials(r.plan, 5)
+)
+
+@rhombus(~drop) lists what you are willing to lose, in the order you would
+lose it. The design is tried whole, then without the first, then without the
+first two, and so on, and the first rung with a solution is what comes back.
+The design you wrote is not altered: relaxing builds another one.
+
+That matters more than it may look. @rhombus(r.plan) is an experiment like any
+other, so the encoder and the checker still come from one declaration, and
+@rhombus(check_sequence) judges a sequence against what the relaxed design
+actually says. SweetPea instead steps one constraint's @tt{k} inside the
+solver loop and tells you afterwards what it settled on --- so the design that
+ran is not the design that was written, and nothing you hold is that design.
+
+The order is yours rather than ours because there is no general answer to which
+constraint should go first. Searching for the smallest set to drop would be
+exponential, and would decide something only the person running the experiment
+can.
+
 @section{Checking a sequence}
 
 A sequence need not have come from here to be judged here.
@@ -754,8 +814,10 @@ does not have. That case used to pass silently when the sequence was too
   bash tests/run-tests.sh
 }
 
-Three groups in one go: 26 test modules, 8 designs that must @italic{fail} to
-compile, and a smoke run of all 27 examples. The examples are built with
+Three groups in one go: 28 test modules, 8 designs that must @italic{fail} to
+compile, and a smoke run of all 28 examples. @tt{tests/unigen.rhm} checks
+nothing and reports itself skipped unless the @tt{unigen} executable is on
+@tt{PATH}, so the suite stays green without it. The examples are built with
 @tt{raco make} first; without that they run from whatever
 @tt{examples/compiled/} holds, which after a library change is the previous
 version, and the suite then passes against code that is no longer there.

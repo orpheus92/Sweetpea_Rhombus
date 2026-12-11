@@ -1,0 +1,110 @@
+#lang rhombus
+// `~strategy: #'unigen` -- SweetPea's UniGen, which samples approximately
+// uniformly without enumerating.
+//
+// This module checks nothing unless `unigen` is on PATH, so the suite stays
+// green on a machine that has not installed it. Binaries for every platform
+// are released at https://github.com/sweetpea-org/unigen-exe.
+//
+// The part that needed care is not the invocation but the SAMPLING SET, and
+// it is load-bearing rather than a refinement. A sequence is made of the Lev
+// variables; everything after them is machinery, and one sequence can have
+// many machine assignments. The cardinality bounds are the worst of it: the
+// sequential counter behind `at_most_k` is implications only, so a counter
+// variable may be true without being forced. Enumerated for 4 atoms at k=2,
+// the eleven projected solutions are encoded by 1, 3, 4 and 12 assignments --
+// and the spread is systematic, favouring the ones with fewer atoms true.
+//
+// So a sampler drawing over whole assignments is not sampling sequences.
+// `write_cnf` writes the Lev variables as DIMACS `c ind` lines and UniGen
+// honours them, which is checked below. CMSGen has no such option, which is
+// why #'cmsgen is refused rather than provided.
+import:
+  rhombus/subprocess
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+fun distinct(lst):
+  for values(acc = []) (x in lst): if acc.contains(x) | acc | List.add(acc, x)
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+
+// 4 trials, 24 sequences -- small enough that #'uniform can enumerate the
+// whole set, so UniGen can be checked against an exact answer.
+experiment plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+
+fun run_checks():
+  let all = synthesize_trials(plan, 40, ~strategy: #'iterate, ~solver: S)
+  let r1 = all.length() == 24
+  report("the design has 24 sequences, by enumeration: " ++ to_string(all.length()),
+         r1)
+
+  let drawn = synthesize_trials(plan, 150, ~strategy: #'unigen, ~solver: S)
+  let r2 = drawn.length() == 150
+  report("unigen returned the number asked for: " ++ to_string(drawn.length()),
+         r2)
+
+  // Every sample is a real sequence. This is what the sampling set buys: the
+  // models come back projected onto the Lev variables, so `decode` reads them
+  // like any other model, and the checker judges them like any other sequence.
+  let r3:
+    for values(ok = #true) (s in drawn):
+      ok && s.length() == 4 && check_sequence(plan, s) == []
+  report("every sample is a sequence the checker accepts", r3)
+
+  // and they are drawn from the whole set, not from a corner of it
+  let seen = distinct(for List (s in drawn): to_string(s))
+  let r4 = seen.length() >= 20
+  report("150 draws reached " ++ to_string(seen.length())
+           ++ " of the 24 sequences", r4)
+
+  // nothing outside the enumerated set ever appears
+  let known = for List (s in all): to_string(s)
+  let r5:
+    for values(ok = #true) (s in drawn): ok && known.contains(to_string(s))
+  report("no sample falls outside the 24", r5)
+
+  // ~epsilon tightens the guarantee; it is passed through rather than
+  // interpreted here, so this only checks that it is accepted
+  let tight = synthesize_trials(plan, 20, ~strategy: #'unigen, ~epsilon: 0.3,
+                                ~solver: S)
+  let r6:
+    tight.length() == 20
+      && (for values(ok = #true) (s in tight): ok && check_sequence(plan, s) == [])
+  report("~epsilon is passed through and the samples are still sound", r6)
+
+  let msg = caught(fun (): synthesize_trials(plan, 5, ~strategy: #'cmsgen,
+                                             ~solver: S))
+  let r7 = msg && to_string(msg).contains("sampling set")
+  report("#'cmsgen is refused, and says why", r7)
+  when !r7
+  | println("          got " ++ (if msg | to_string(msg) | "no error"))
+
+  let results = [r1, r2, r3, r4, r5, r6, r7]
+  let bad: for values(n = 0) (x in results): if x | n | n + 1
+  println("")
+  println(if bad == 0
+          | "unigen samples sequences, not assignments"
+          | to_string(bad) ++ " FAILED")
+
+fun skipped():
+  println("  --    unigen is not on PATH, so nothing here was checked")
+  println("        binaries: https://github.com/sweetpea-org/unigen-exe")
+  println("")
+  println("unigen not installed; skipped")
+
+if subprocess.find_executable_path("unigen")
+| run_checks()
+| skipped()

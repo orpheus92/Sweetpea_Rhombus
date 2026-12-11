@@ -47,6 +47,67 @@
  when a design exceeds it. Returns fewer sequences than asked for,
  including none, when the design admits fewer.
 
+ @rhombus(#'unigen) is SweetPea's @tt{UniGen}: approximately uniform, and the
+ only strategy that samples without enumerating, so the only one that reaches a
+ design above that cap. It needs the @tt{unigen} executable on @tt{PATH}
+ (binaries at @tt{github.com/sweetpea-org/unigen-exe}), and takes
+ @rhombus(~sampler) for its name, plus @rhombus(~epsilon) and
+ @rhombus(~delta), which are passed through. Its guarantee is that each
+ sequence is drawn with probability between @tt{1/((1+ε)N)} and
+ @tt{(1+ε)/N}, and that this holds with probability at least @tt{1-δ}; the
+ defaults are @tt{ε=0.8} and @tt{δ=0.2}, so below the enumeration cap
+ @rhombus(#'uniform) is the better answer.
+
+ Both of those write a @deftech{sampling set} into the CNF --- the DIMACS
+ @tt{c ind} convention --- naming the variables a sequence is actually made of.
+ That is load-bearing rather than a refinement. One sequence can have many
+ assignments to the encoding machinery, and the cardinality bounds are the
+ worst of it: the sequential counter behind @rhombus(at_most_k) is
+ implications only, so a counter variable may be true without being forced.
+ Enumerated for four atoms at @tt{k=2}, the eleven projected solutions are
+ encoded by 1, 3, 4 and 12 assignments respectively --- and the spread is
+ systematic, favouring the solutions with fewer atoms true. Every design has
+ cardinality bounds, since @rhombus(crossed) emits one per combination.
+
+ @rhombus(#'cmsgen) is therefore @bold{refused}, with its reason. CMSGen takes
+ no sampling set --- @tt{--samples}, @tt{--seed} and @tt{--samplefile} are its
+ whole interface --- so it samples assignments rather than sequences, and by
+ the measurement above that is not nearly the same thing. It is better to
+ refuse than to return a skew nobody would see.
+
+}
+
+@doc(
+  fun relax(exp :: Experiment, ~drop: droppable :: List,
+            ~solver: solver :: String = "cryptominisat5",
+            ~tmp: tmp :: String = "/tmp/sp_r.cnf") :: Relaxed
+  class Relaxed(plan, dropped)
+  fun without_constraints(exp :: Experiment, names :: List) :: Experiment
+){
+
+ Relaxing produces a @italic{design}. @rhombus(relax) returns a
+ @rhombus(Relaxed) whose @rhombus(plan) is an @rhombus(Experiment) with
+ constraints removed and whose @rhombus(dropped) names the ones given up. That
+ experiment is declared like any other, so the encoder and the checker still
+ derive from one declaration, and it can be printed, synthesized from, checked
+ against, exported, or relaxed again.
+
+ @rhombus(~drop) is the constraints the caller is willing to lose,
+ @italic{in the order they should be given up}. The design is tried whole,
+ then without the first, then without the first two, and so on: a ladder the
+ caller declared, rather than a search for a smallest set to drop, which would
+ be exponential and would take the choice away from them. A constraint the
+ design does not carry is an error.
+
+ If even the fully relaxed design has no solution, that design is what comes
+ back, and synthesizing from it gives no sequences --- the answer any
+ impossible design gives, rather than a separate kind of failure.
+ @rhombus(without_constraints) is the step on its own, by constraint name.
+
+ This is deliberately not SweetPea's @tt{Relax}, which steps one constraint's
+ @tt{k} inside the solver loop and reports afterwards what it settled on.
+ That makes the design that ran different from the design that was written.
+
 }
 
 @doc(

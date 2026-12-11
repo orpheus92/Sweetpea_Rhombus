@@ -1,0 +1,128 @@
+#lang rhombus
+// Relaxation as a design with fewer constraints.
+//
+// SweetPea relaxes by stepping one constraint's `k` inside the solver loop and
+// reporting afterwards what it settled on. The design that ran is then not the
+// design that was written, which is the one thing this implementation is built
+// not to allow.
+//
+// Here relaxing returns a DESIGN: the same experiment with constraints
+// removed. It is an ordinary experiment, so everything else -- the encoder,
+// the checker, printing, export -- works on it unchanged, and still from one
+// declaration. Nothing learns a second meaning for a constraint; a constraint
+// is simply not there.
+import:
+  "../sweetpea.rhm" open
+  "../constraints.rhm" open
+  "../synthesize.rhm" open
+
+let S = "cryptominisat5"
+fun report(label, ok): println((if ok | "  ok    " | "  FAIL  ") ++ label)
+
+factor color: ["red", "blue"]
+factor size: ["small", "large"]
+
+// 4 trials: red red blue blue in some order, each size twice.
+// `no_repeats(color)` alone is satisfiable (red blue red blue).
+// Adding `no_repeats(size)` is still satisfiable.
+// Adding `pin(0, color, "red")` and `pin(1, color, "red")` is not: the pins
+// put two reds in a row, which no_repeats(color) forbids.
+experiment plan:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~constraints: [no_repeats(color), no_repeats(size),
+                 pin(0, color, "red"), pin(1, color, "red")]
+
+// ============================== 1. the design really is impossible
+let none = synthesize_trials(plan, 1, ~strategy: #'iterate, ~solver: S)
+let r1 = none == []
+report("the design as written has no solution", r1)
+
+// ============================== 2. giving up one constraint is enough
+// The order of ~drop is the order things are given up. no_repeats(color) is
+// the one that conflicts with the pins, so dropping it first works.
+let r_a = relax(plan, ~drop: [no_repeats(color), no_repeats(size)], ~solver: S)
+let got_a = synthesize_trials(r_a.plan, 20, ~strategy: #'iterate, ~solver: S)
+let r2 = r_a.dropped == ["no_repeats(color)"] && got_a.length() > 0
+report("dropping the first of two is enough: gave up "
+         ++ to_string(r_a.dropped) ++ ", " ++ to_string(got_a.length())
+         ++ " sequences", r2)
+
+// ============================== 3. what comes back IS a design
+// Not a report, not a flag on the original: an experiment, with one fewer
+// constraint, that everything else accepts.
+let r3 = r_a.plan.constraints.length() == plan.constraints.length() - 1
+           && r_a.plan.design == plan.design
+           && r_a.plan.cross == plan.cross
+report("the result is an experiment with one fewer constraint", r3)
+
+// and the checker agrees with the solver about the RELAXED design
+let r4:
+  for values(ok = #true) (s in got_a):
+    ok && check_sequence(r_a.plan, s) == []
+report("the checker accepts what the relaxed design produced", r4)
+
+// every sequence still obeys the constraints that were NOT given up
+let r5:
+  for values(ok = #true) (s in got_a):
+    let reds = for values(n = 0) (t in s): if t[0] == "red" | n + 1 | n
+    ok && s[0][0] == "red" && s[1][0] == "red" && reds == 2
+       && (for values(o = #true) (i in 1..4): o && s[i][1] != s[i - 1][1])
+report("the constraints that were kept still hold in every sequence", r5)
+
+// ============================== 4. the original is untouched
+// Relaxing does not alter the design it was given -- it builds another one.
+let r6 = plan.constraints.length() == 4
+           && synthesize_trials(plan, 1, ~strategy: #'iterate, ~solver: S) == []
+report("the design that was written is unchanged and still impossible", r6)
+
+// ============================== 5. the order of ~drop decides
+// Offer the same two in the other order and the first rung does not help, so
+// it goes on to the second and gives up both.
+let r_b = relax(plan, ~drop: [no_repeats(size), no_repeats(color)], ~solver: S)
+let r7 = r_b.dropped == ["no_repeats(size)", "no_repeats(color)"]
+           && synthesize_trials(r_b.plan, 5, ~strategy: #'iterate,
+                                ~solver: S).length() > 0
+report("offered in the other order, it gives up both: "
+         ++ to_string(r_b.dropped), r7)
+
+// ============================== 6. nothing is given up that need not be
+// A design that already works comes back whole, with nothing dropped.
+experiment easy:
+  ~design: [color, size]
+  ~cross: [color, size]
+  ~constraints: [no_repeats(color)]
+let r_c = relax(easy, ~drop: [no_repeats(color)], ~solver: S)
+let r8 = r_c.dropped == [] && r_c.plan.constraints.length() == 1
+report("a design that already has a solution gives up nothing", r8)
+
+// ============================== 7. a constraint it was never given
+fun caught(thunk):
+  try:
+    thunk()
+    #false
+    ~catch e: Exn.message(e)
+let msg = caught(fun (): relax(easy, ~drop: [no_repeats(size)], ~solver: S))
+let r9 = msg && to_string(msg).contains("is not one of this design")
+report("a constraint the design does not carry is refused", r9)
+when !r9
+| println("          got " ++ (if msg | to_string(msg) | "no error"))
+
+// ============================== 8. when nothing authorized is enough
+// Both pins conflict with each other only through no_repeats(color); offer
+// only no_repeats(size) and no rung works. The most relaxed design comes
+// back, and it still has no solution -- the same answer any impossible
+// design gives, rather than a special kind of failure.
+let r_d = relax(plan, ~drop: [no_repeats(size)], ~solver: S)
+let r10 = r_d.dropped == ["no_repeats(size)"]
+            && synthesize_trials(r_d.plan, 1, ~strategy: #'iterate,
+                                 ~solver: S) == []
+report("when the authorized drops are not enough, the most relaxed design"
+         ++ " comes back and is still empty", r10)
+
+let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10]
+let bad: for values(n = 0) (x in results): if x | n | n + 1
+println("")
+println(if bad == 0
+        | "relaxing produces a design, and the design that was written is untouched"
+        | to_string(bad) ++ " FAILED")
