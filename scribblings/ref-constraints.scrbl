@@ -21,7 +21,7 @@
       lib("sweetpea-rhombus/constraints.rhm") open
       lib("sweetpea-rhombus/synthesize.rhm") open)
 
-@title{Constraints}
+@title(~tag: "ref-constraints"){Constraints}
 
 @docmodule(~open, lib("sweetpea-rhombus/constraints.rhm"))
 

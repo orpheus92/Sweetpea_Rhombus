@@ -235,7 +235,7 @@
 
 }
 
-@section{Getting the trials out}
+@section(~tag: "ref-getting-trials-out"){Getting the trials out}
 
 @doc(
   fun save_experiments_csv(exp :: Experiment, trials :: List,

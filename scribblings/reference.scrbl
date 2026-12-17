@@ -1,6 +1,9 @@
 #lang rhombus/scribble/manual
 
-@title{Reference}
+@// `~style: #'toc` is what splits this part's children onto their own pages.
+@// Without it the whole reference -- all three modules, every entry -- renders
+@// as one 300KB page, which is what it was doing.
+@title(~tag: "reference", ~style: #'toc){Reference}
 
 @local_table_of_contents()
 

@@ -1,5 +1,28 @@
 #lang rhombus
+// The five sampling strategies, and what each one promises.
+//
+// They differ in two ways that matter: whether they need a binary, and what
+// they guarantee about how often a given sequence comes up.
+//
+//   #'iterate   a SAT solver, enumerating distinct sequences in solver order.
+//               Distinct, but NOT uniform -- the solver returns what it finds
+//               first. The default, and the one to use when you want several
+//               different sequences rather than a random sample.
+//   #'random    builds a candidate and rejects what the constraints refuse.
+//               Exactly uniform, with replacement, and needs no binary at all.
+//   #'uniform   enumerates every sequence, then draws. Exactly uniform, and
+//               the strongest guarantee here -- but it has to enumerate
+//               first, so it refuses past ~uniform_cap (20,000 by default).
+//   #'unigen    approximately uniform WITHOUT enumerating, so it is the only
+//               strategy that reaches a design too big for #'uniform. Needs
+//               the `unigen` executable.
+//   #'cmsgen    samples without enumerating too, and promises nothing about
+//               how evenly. Needs the `cmsgen` executable.
+//
+// The last two come from `sh tools/install-samplers.sh`. This example runs
+// them only if they are installed, so it works either way.
 import:
+  rhombus/subprocess
   "../sweetpea.rhm" open
   "../synthesize.rhm" open
 
@@ -9,11 +32,43 @@ experiment plan:
   ~design: [color, size]
   ~cross: [color, size]
 
-println("this design admits " ++ to_string(count_sequences(plan)) ++ " valid sequences\n")
+let S = "cryptominisat5"
 
-println("~strategy: #'iterate   (SAT solver, distinct but not uniform)")
-print_experiments(plan, synthesize_trials(plan, 3, ~strategy: #'iterate,
-                                          ~solver: "cryptominisat5"))
+fun show(label, seqs):
+  println(label)
+  print_experiments(plan, seqs)
+  println("")
 
-println("\n~strategy: #'random    (exactly uniform, with replacement)")
-print_experiments(plan, synthesize_trials(plan, 3, ~strategy: #'random))
+println("4 trials, 24 valid sequences.\n")
+
+show("~strategy: #'iterate   -- distinct, in solver order, not uniform",
+     synthesize_trials(plan, 3, ~strategy: #'iterate, ~solver: S))
+
+show("~strategy: #'random    -- exactly uniform, no binary needed",
+     synthesize_trials(plan, 3, ~strategy: #'random))
+
+show("~strategy: #'uniform   -- exactly uniform, by enumerating first",
+     synthesize_trials(plan, 3, ~strategy: #'uniform, ~solver: S))
+
+// ------------------------------------------------- the two that need binaries
+if subprocess.find_executable_path("unigen")
+| show("~strategy: #'unigen    -- approximately uniform, without enumerating",
+       synthesize_trials(plan, 3, ~strategy: #'unigen, ~solver: S))
+| println("~strategy: #'unigen    -- not shown: `unigen` is not on PATH")
+  println("   install it with:  sh tools/install-samplers.sh\n")
+
+if subprocess.find_executable_path("cmsgen")
+| show("~strategy: #'cmsgen    -- no uniformity guarantee at all",
+       synthesize_trials(plan, 3, ~strategy: #'cmsgen, ~solver: S))
+| println("~strategy: #'cmsgen    -- not shown: `cmsgen` is not on PATH\n")
+
+// ----------------------------------------------------- choosing between them
+println("Which to use:")
+println("  several different sequences          -> #'iterate")
+println("  a uniform sample, design enumerable  -> #'uniform (or #'random)")
+println("  a uniform sample, design too big     -> #'unigen")
+println("")
+println("#'uniform refuses a design with more sequences than ~uniform_cap,")
+println("but finding that out means enumerating the cap first -- the refusal")
+println("costs those solver calls rather than saving them. #'unigen samples")
+println("such a design directly; tests/unigen.rhm does it for one with 40,320.")
